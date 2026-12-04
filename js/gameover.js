@@ -1,51 +1,29 @@
-var gameOver = function (game) {
+class GameOver extends Phaser.Scene {
+    constructor() {
+        super('GameOver');
+    }
 
-};
+    init(data) {
+        this.score = data.score;
+        this.bestScore = typeof data.bestScore === 'number' ? data.bestScore : data.score;
+    }
 
-gameOver.prototype = {
-    init: function (score, best) {
-        this.score = score;
-        this.best = (typeof best === 'number') ? best : score;
-    },
+    create() {
+        const centerX = this.scale.width / 2;
+        const centerY = this.scale.height / 2;
+        const textStyle = { fontFamily: 'roboto_slabregular', color: '#fff', align: 'center' };
 
-    create: function () {
-        var circle = this.add.graphics(this.world.centerX, this.world.centerY);
-        circle.beginFill(0xbbada0, 1.0);
-        circle.drawCircle(0, 0, 80);
+        this.add.graphics({ x: centerX, y: centerY })
+            .fillStyle(0xbbada0, 1.0)
+            .fillCircle(0, 0, 40);
 
-        var scoreText = this.add.text(this.world.centerX, this.world.centerY, '', {
-            font: '32px roboto_slabregular',
-            fill: '#fff'
-        });
-        scoreText.anchor.setTo(0.5);
-        scoreText.align = 'center';
-        scoreText.setText(this.score);
+        this.add.text(centerX, centerY, String(this.score), { ...textStyle, fontSize: '32px' }).setOrigin(0.5);
+        this.add.text(centerX, centerY - 70, 'Final Score', { ...textStyle, fontSize: '34px' }).setOrigin(0.5);
+        this.add.text(centerX, centerY + 60, 'Best: ' + this.bestScore, { ...textStyle, fontSize: '24px' }).setOrigin(0.5);
 
-        var finalScoreText = this.add.text(this.world.centerX, this.world.centerY - 70, 'Final Score', {
-            font: '34px roboto_slabregular',
-            fill: '#fff'
-        });
-        finalScoreText.anchor.setTo(0.5);
-        finalScoreText.align = 'center';
-
-        var bestScoreText = this.add.text(this.world.centerX, this.world.centerY + 60,
-            'Best: ' + this.best, {
-            font: '24px roboto_slabregular',
-            fill: '#fff'
-        });
-        bestScoreText.anchor.setTo(0.5);
-        bestScoreText.align = 'center';
-
-        var playAgainText = this.add.text(this.world.centerX, this.world.centerY + 100, 'Play Again?', {
-            font: '40px roboto_slabregular',
-            fill: '#edc53f'
-        });
-        playAgainText.anchor.setTo(0.5);
-        playAgainText.align = 'center';
-        playAgainText.inputEnabled = true;
-        playAgainText.input.useHandCursor = true;
-        playAgainText.events.onInputDown.add(function () {
-            this.state.start('Play');
-        }, this);
+        this.add.text(centerX, centerY + 100, 'Play Again?', { ...textStyle, fontSize: '40px', color: '#edc53f' })
+            .setOrigin(0.5)
+            .setInteractive({ useHandCursor: true })
+            .on('pointerdown', () => this.scene.start('Play'));
     }
 }

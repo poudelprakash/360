@@ -1,22 +1,22 @@
-var gameStart = function (game) {
+class GameStart extends Phaser.Scene {
+    constructor() {
+        super('GameStart');
+    }
 
-};
+    create() {
+        // Browsers block audio until the first user gesture; Phaser starts the
+        // music as soon as the page is unlocked.
+        if (!this.sound.get('music')) {
+            this.sound.add('music', { loop: true }).play();
+        }
 
-gameStart.prototype = {
-    create: function () {
-        this.music = this.add.audio('music');
-        this.music.loop = true;
-        this.music.play();
-
-        var playButton = this.add.text(this.world.centerX, this.world.centerY, 'Play', {
-            font: "40px roboto_slabregular",
-            fill: '#edc53f'
-        });
-        playButton.anchor.setTo(0.5);
-        playButton.inputEnabled = true;
-        playButton.input.useHandCursor = true;
-        playButton.events.onInputDown.add(function () {
-            this.state.start('Play');
-        }, this);
+        this.add.text(this.scale.width / 2, this.scale.height / 2, 'Play', {
+            fontFamily: 'roboto_slabregular',
+            fontSize: '40px',
+            color: '#edc53f'
+        })
+            .setOrigin(0.5)
+            .setInteractive({ useHandCursor: true })
+            .on('pointerdown', () => this.scene.start('Play'));
     }
 }

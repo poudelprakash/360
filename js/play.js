@@ -1,259 +1,247 @@
-var play = function(game) {
+const ROUND_DURATION_MS = 60000;
+const MAX_LIVES = 10;
+const SPAWN_DELAY_MS = 1600;
+const BULLET_SPEED = 500;
+const REFLECTED_SPEED_FACTOR = 2;
+const CIRCLE_RADIUS = 40;
+const SHIELD_ORBIT_RADIUS = 75;
+const SHIELD_SCALE = 0.8;
+const ENEMY_SCALE = 3.5;
+// Radians per 60 Hz frame (the Phaser 2 timing); scaled by elapsed time.
+const SHIELD_SPEED_PER_FRAME = 0.20;
+const FRAME_MS_AT_60_HZ = 1000 / 60;
+const BEST_SCORE_KEY = '360-best';
 
-};
+class Play extends Phaser.Scene {
+    constructor() {
+        super('Play');
+    }
 
-play.prototype = {
-    create: function() {
+    create() {
+        this.centerX = this.scale.width / 2;
+        this.centerY = this.scale.height / 2;
+        this.enemyRadius = this.scale.height / 2.2;
+
         this.score = 0;
-        this.maxLife = 10;
-        this.life = this.maxLife;
-        this.spawnDelay = 1600;
-        this.spawnTimer = this.time.time;
-        this.enemyRadius = this.world.height / 2.2;
+        this.lives = MAX_LIVES;
+        this.targetEnemyCount = 1;
+        this.nextSpawnAt = this.time.now;
+        this.hasEnded = false;
 
-        // Single source of truth for geometry: the defended circle and the
-        // shield's orbit radius.
-        this.circleRadius = 40; // drawn radius (Phaser 2 drawCircle takes a diameter)
-        this.shieldRadius = 75;
-        this.centerX = this.world.centerX;
-        this.centerY = this.world.centerY;
+        this.roundTimer = this.time.delayedCall(ROUND_DURATION_MS, this.endGame, [], this);
 
-        this.timer = this.time.create(false);
-        this.timer.add(60000, this.endGame, this);
-        this.timer.start();
+        const hudStyle = { fontFamily: 'roboto_slabregular', fontSize: '32px', color: '#fff' };
+        this.timerText = this.add.text(16, 16, '01:00', hudStyle);
+        this.livesText = this.add.text(this.scale.width - 16, 16, '', hudStyle).setOrigin(1, 0);
+        this.updateLivesText();
 
-        this.timerText = this.add.text(16, 16, '00:00', {
-            font: '32px roboto_slabregular',
-            fill: '#fff'
-        });
+        this.add.graphics({ x: this.centerX, y: this.centerY })
+            .fillStyle(0xbbada0, 1.0)
+            .fillCircle(0, 0, CIRCLE_RADIUS);
 
-        this.circle = this.add.graphics(this.centerX, this.centerY);
-        this.circle.beginFill(0xbbada0, 1.0);
-        this.circle.drawCircle(0, 0, this.circleRadius * 2);
+        this.scoreText = this.add.text(this.centerX, this.centerY, '0', hudStyle).setOrigin(0.5);
 
-        this.scoreText = this.add.text(this.centerX, this.centerY, '', {
-            font: '32px roboto_slabregular',
-            fill: '#fff'
-        });
-        this.scoreText.anchor.setTo(0.5);
-        this.scoreText.align = 'center';
+        this.hitSound = this.sound.add('hit', { volume: 0.3 });
 
-        this.lifeText = this.add.text(this.world.width - 16, 16,
-            this.life + ' / ' + this.maxLife, {
-            font: '32px roboto_slabregular',
-            fill: '#fff'
-        });
-        this.lifeText.anchor.setTo(1, 0);
+        this.enemies = this.physics.add.group();
+        this.redBullets = this.physics.add.group();
+        this.blueBullets = this.physics.add.group();
+        this.physics.add.collider(this.blueBullets, this.enemies, this.destroyEnemy, null, this);
 
-        this.hit = this.add.audio('hit');
-        this.hit.volume = -0.3;
+        this.shieldAngle = 0;
+        this.shield = this.add.image(0, 0, 'shield').setScale(SHIELD_SCALE).setOrigin(0.5);
+        this.placeShield();
 
-        this.physics.startSystem(Phaser.Physics.ARCADE);
+        this.cursorKeys = this.input.keyboard.createCursorKeys();
+    }
 
-        this.enemies = this.add.group();
-        this.enemiesTotal = 1;
-        this.redBullets = this.add.group();
-        this.redBullets.enableBody = true;
-        this.redBullets.physicsBodyType = Phaser.Physics.ARCADE;
-        this.blueBullets = this.add.group();
-
-        this.shield = this.add.sprite(this.centerX + this.shieldRadius, this.centerY, 'shield');
-        this.physics.arcade.enable(this.shield);
-
-        this.shield.angle = 0;
-        this.shield.radius = this.shieldRadius;
-        this.shield.scale.x = 0.8;
-        this.shield.scale.y = 0.8;
-        this.shield.anchor.setTo(0.5, 0.5);
-
-        this.rotation = 0;
-        this.rotationSpeed = 0.20;
-
-        this.cursor = this.input.keyboard.createCursorKeys();
-    },
-
-    update: function() {
-        this.scoreText.setText(this.score);
-        this.moveShield();
+    update(time, delta) {
+        this.moveShield(delta);
         this.updateTimer();
-
-        this.reflectBulletsHittingShield();
-        this.physics.arcade.collide(this.blueBullets, this.enemies, this.deathHandler, null, this);
+        this.reflectBulletsHittingShield(delta);
         this.checkMissedBullets();
+        this.removeOffscreenBullets();
 
-        if (this.time.time > this.spawnTimer) {
-            // Difficulty ramps over the round: 1 enemy for the first 20s,
-            // 2 for the middle 20s, 3 for the final 20s.
-            var elapsed = 60000 - this.timer.duration;
-            if (elapsed <= 20000) {
-                this.enemiesTotal = 1;
-            } else if (elapsed <= 40000) {
-                this.enemiesTotal = 2;
+        if (this.time.now > this.nextSpawnAt) {
+            const elapsedMs = ROUND_DURATION_MS - this.roundTimer.getRemaining();
+            if (elapsedMs <= 20000) {
+                this.targetEnemyCount = 1;
+            } else if (elapsedMs <= 40000) {
+                this.targetEnemyCount = 2;
             } else {
-                this.enemiesTotal = 3;
+                this.targetEnemyCount = 3;
             }
             this.spawnWave();
         }
-    },
+    }
+
+    updateLivesText() {
+        this.livesText.setText(this.lives + ' / ' + MAX_LIVES);
+    }
 
     // A red bullet that reaches the defended circle costs one life.
-    checkMissedBullets: function() {
-        var radiusSquared = this.circleRadius * this.circleRadius;
-        this.redBullets.forEachAlive(function(bullet) {
-            var offsetX = bullet.x - this.centerX;
-            var offsetY = bullet.y - this.centerY;
+    checkMissedBullets() {
+        const radiusSquared = CIRCLE_RADIUS * CIRCLE_RADIUS;
+        this.redBullets.getChildren().slice().forEach((bullet) => {
+            if (this.hasEnded) return;
+            const offsetX = bullet.x - this.centerX;
+            const offsetY = bullet.y - this.centerY;
             if (offsetX * offsetX + offsetY * offsetY < radiusSquared) {
-                bullet.kill();
-                this.life--;
-                this.lifeText.setText(this.life + ' / ' + this.maxLife);
-                if (this.life <= 0) {
+                bullet.destroy();
+                this.lives--;
+                this.updateLivesText();
+                if (this.lives <= 0) {
                     this.endGame();
                 }
             }
-        }, this);
-    },
+        });
+    }
 
-    deathHandler: function(blueBullet, enemy) {
+    destroyEnemy(blueBullet, enemy) {
         this.score++;
-        blueBullet.kill();
-        enemy.kill();
-    },
+        this.scoreText.setText(String(this.score));
+        blueBullet.destroy();
+        enemy.destroy();
+    }
 
     // Every spawn tick each surviving enemy fires again, then new enemies
     // top up to the difficulty target. In-flight bullets and enemy positions
     // are left alone across ticks.
-    spawnWave: function() {
-        this.enemies.forEachAlive(function(enemy) {
-            this.fireBullet(enemy);
-        }, this);
+    spawnWave() {
+        this.enemies.getChildren().forEach((enemy) => this.fireBullet(enemy));
 
-        while (this.enemies.countLiving() < this.enemiesTotal) {
-            var enemyPosition = this.circlePoints(this.enemyRadius);
-            var enemy = this.add.sprite(enemyPosition.x, enemyPosition.y, 'enemy');
-            enemy.rotation = this.physics.arcade.angleToXY(enemy, this.centerX, this.centerY);
-            enemy.scale.x = 3.5;
-            enemy.scale.y = 3.5;
-            enemy.anchor.setTo(0.5, 0.5);
-            this.physics.arcade.enable(enemy);
-
-            this.enemies.add(enemy);
+        while (this.enemies.countActive(true) < this.targetEnemyCount) {
+            const position = this.randomPointOnCircle(this.enemyRadius);
+            const enemy = this.enemies.create(position.x, position.y, 'enemy');
+            enemy.setScale(ENEMY_SCALE).setOrigin(0.5);
+            enemy.rotation = Phaser.Math.Angle.Between(enemy.x, enemy.y, this.centerX, this.centerY);
             this.fireBullet(enemy);
         }
 
-        this.spawnTimer = this.time.time + this.spawnDelay;
-    },
+        this.nextSpawnAt = this.time.now + SPAWN_DELAY_MS;
+    }
 
-    fireBullet: function(enemy) {
-        var redBullet = this.add.sprite(enemy.x, enemy.y, 'redBullet');
-        redBullet.anchor.setTo(0.5, 0.5);
-        this.physics.arcade.enable(redBullet);
-        redBullet.rotation = this.physics.arcade.angleToXY(redBullet, this.centerX, this.centerY);
-        this.physics.arcade.moveToXY(redBullet, this.centerX, this.centerY, 500);
-        this.redBullets.add(redBullet);
-    },
+    fireBullet(enemy) {
+        const redBullet = this.redBullets.create(enemy.x, enemy.y, 'redBullet');
+        redBullet.setOrigin(0.5);
+        redBullet.rotation = Phaser.Math.Angle.Between(redBullet.x, redBullet.y, this.centerX, this.centerY);
+        this.physics.moveTo(redBullet, this.centerX, this.centerY, BULLET_SPEED);
+    }
 
-    // Arcade physics boxes ignore rotation, so a rotated shield let bullets
-    // through its corners. Test each bullet's leading tip against the shield
-    // as drawn (rotated), and test the whole path travelled since the last
-    // frame so a fast bullet cannot skip over the thin shield.
-    reflectBulletsHittingShield: function() {
-        var shield = this.shield;
-        var halfLength = shield.width / 2;
-        var halfThickness = shield.height / 2;
-        var cosine = Math.cos(-shield.rotation);
-        var sine = Math.sin(-shield.rotation);
-        var frameSeconds = this.time.physicsElapsed || 1 / 60;
+    // Test each bullet's leading tip against the shield as drawn (rotated),
+    // over the whole path travelled since the last frame, so a fast bullet
+    // cannot slip past the shield's corners or skip over it.
+    reflectBulletsHittingShield(delta) {
+        const shield = this.shield;
+        const halfLength = shield.displayWidth / 2;
+        const halfThickness = shield.displayHeight / 2;
+        const cosine = Math.cos(-shield.rotation);
+        const sine = Math.sin(-shield.rotation);
+        const frameSeconds = (delta || FRAME_MS_AT_60_HZ) / 1000;
 
-        var toShieldSpace = function(worldX, worldY) {
-            var offsetX = worldX - shield.x;
-            var offsetY = worldY - shield.y;
+        const toShieldSpace = (worldX, worldY) => {
+            const offsetX = worldX - shield.x;
+            const offsetY = worldY - shield.y;
             return {
                 along: offsetX * cosine - offsetY * sine,
                 across: offsetX * sine + offsetY * cosine
             };
         };
 
-        this.redBullets.forEachAlive(function(bullet) {
-            var velocity = bullet.body.velocity;
-            var speed = Math.sqrt(velocity.x * velocity.x + velocity.y * velocity.y);
+        this.redBullets.getChildren().slice().forEach((bullet) => {
+            const velocity = bullet.body.velocity;
+            const speed = Math.hypot(velocity.x, velocity.y);
             if (speed === 0) return;
 
-            var tipDistance = bullet.width / 2;
-            var tipX = bullet.x + velocity.x / speed * tipDistance;
-            var tipY = bullet.y + velocity.y / speed * tipDistance;
-            var tipNow = toShieldSpace(tipX, tipY);
-            var tipBefore = toShieldSpace(tipX - velocity.x * frameSeconds, tipY - velocity.y * frameSeconds);
+            const tipDistance = bullet.displayWidth / 2;
+            const tipX = bullet.x + velocity.x / speed * tipDistance;
+            const tipY = bullet.y + velocity.y / speed * tipDistance;
+            const tipNow = toShieldSpace(tipX, tipY);
+            const tipBefore = toShieldSpace(tipX - velocity.x * frameSeconds, tipY - velocity.y * frameSeconds);
 
-            var acrossMin = Math.min(tipNow.across, tipBefore.across);
-            var acrossMax = Math.max(tipNow.across, tipBefore.across);
-            var crossesThickness = acrossMax >= -halfThickness && acrossMin <= halfThickness;
-            var withinLength = Math.abs(tipNow.along) <= halfLength || Math.abs(tipBefore.along) <= halfLength;
+            const acrossMin = Math.min(tipNow.across, tipBefore.across);
+            const acrossMax = Math.max(tipNow.across, tipBefore.across);
+            const crossesThickness = acrossMax >= -halfThickness && acrossMin <= halfThickness;
+            const withinLength = Math.abs(tipNow.along) <= halfLength || Math.abs(tipBefore.along) <= halfLength;
 
             if (crossesThickness && withinLength) {
-                this.reflectBack(shield, bullet);
+                this.reflectBullet(bullet);
             }
-        }, this);
-    },
-
-    reflectBack: function(shield, redBullet) {
-        redBullet.kill();
-        this.hit.play();
-
-        var blueBullet = this.add.sprite(redBullet.position.x, redBullet.position.y, 'blueBullet');
-        this.physics.arcade.enable(blueBullet);
-
-        blueBullet.anchor.setTo(0.5, 0.5);
-        blueBullet.rotation = redBullet.rotation;
-        blueBullet.body.velocity.x = -2 * redBullet.body.velocity.x;
-        blueBullet.body.velocity.y = -2 * redBullet.body.velocity.y;
-
-        this.blueBullets.add(blueBullet);
-    },
-
-    updateTimer: function() {
-        // Countdown displayed as minutes:seconds.
-        var totalSeconds = Math.ceil(this.timer.duration / 1000);
-        var minutes = Math.floor(totalSeconds / 60);
-        var seconds = totalSeconds % 60;
-
-        if (minutes < 10) minutes = '0' + minutes;
-        if (seconds < 10) seconds = '0' + seconds;
-        this.timerText.setText(minutes + ':' + seconds);
-    },
-
-    moveShield: function() {
-        var pointer = this.input.activePointer;
-        var pointerLeft = pointer.isDown && pointer.x < this.world.width / 2;
-        var pointerRight = pointer.isDown && pointer.x >= this.world.width / 2;
-
-        if (this.cursor.left.isDown || pointerLeft) {
-            this.rotation -= this.rotationSpeed;
-        } else if (this.cursor.right.isDown || pointerRight) {
-            this.rotation += this.rotationSpeed;
-        }
-
-        this.shield.rotation = this.rotation + Math.PI / 2;
-        this.shield.x = this.centerX + Math.cos(this.rotation) * (this.shield.radius + this.shield.height / 2);
-        this.shield.y = this.centerY + Math.sin(this.rotation) * (this.shield.radius + this.shield.height / 2);
-    },
-
-    circlePoints: function(radius) {
-        var angle = this.rnd.integerInRange(0, 360);
-        var x = radius * Math.cos(this.math.degToRad(angle)) + this.centerX;
-        var y = radius * Math.sin(this.math.degToRad(angle)) + this.centerY;
-
-        return {
-            x: x,
-            y: y
-        };
-    },
-
-    endGame: function() {
-        var best = parseInt(localStorage.getItem('360-best') || '0', 10) || 0;
-        if (this.score > best) {
-            best = this.score;
-            localStorage.setItem('360-best', String(best));
-        }
-        this.state.start('GameOver', true, false, this.score, best);
+        });
     }
-};
+
+    reflectBullet(redBullet) {
+        const { x, y, rotation } = redBullet;
+        const velocityX = redBullet.body.velocity.x;
+        const velocityY = redBullet.body.velocity.y;
+
+        redBullet.destroy();
+        this.hitSound.play();
+
+        const blueBullet = this.blueBullets.create(x, y, 'blueBullet');
+        blueBullet.setOrigin(0.5);
+        blueBullet.rotation = rotation;
+        blueBullet.body.setVelocity(-REFLECTED_SPEED_FACTOR * velocityX, -REFLECTED_SPEED_FACTOR * velocityY);
+    }
+
+    // Reflected bullets that leave the world are removed so they don't pile up.
+    removeOffscreenBullets() {
+        const margin = 50;
+        this.blueBullets.getChildren().slice().forEach((bullet) => {
+            const isOffscreen = bullet.x < -margin || bullet.x > this.scale.width + margin
+                || bullet.y < -margin || bullet.y > this.scale.height + margin;
+            if (isOffscreen) {
+                bullet.destroy();
+            }
+        });
+    }
+
+    updateTimer() {
+        const totalSeconds = Math.ceil(this.roundTimer.getRemaining() / 1000);
+        const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+        const seconds = String(totalSeconds % 60).padStart(2, '0');
+        this.timerText.setText(minutes + ':' + seconds);
+    }
+
+    // Keyboard arrows, or hold the left/right half of the screen.
+    moveShield(delta) {
+        const pointer = this.input.activePointer;
+        const isPointerLeft = pointer.isDown && pointer.x < this.scale.width / 2;
+        const isPointerRight = pointer.isDown && pointer.x >= this.scale.width / 2;
+        const step = SHIELD_SPEED_PER_FRAME * ((delta || FRAME_MS_AT_60_HZ) / FRAME_MS_AT_60_HZ);
+
+        if (this.cursorKeys.left.isDown || isPointerLeft) {
+            this.shieldAngle -= step;
+        } else if (this.cursorKeys.right.isDown || isPointerRight) {
+            this.shieldAngle += step;
+        }
+        this.placeShield();
+    }
+
+    placeShield() {
+        const orbit = SHIELD_ORBIT_RADIUS + this.shield.displayHeight / 2;
+        this.shield.rotation = this.shieldAngle + Math.PI / 2;
+        this.shield.x = this.centerX + Math.cos(this.shieldAngle) * orbit;
+        this.shield.y = this.centerY + Math.sin(this.shieldAngle) * orbit;
+    }
+
+    randomPointOnCircle(radius) {
+        const angle = Phaser.Math.DegToRad(Phaser.Math.Between(0, 360));
+        return {
+            x: radius * Math.cos(angle) + this.centerX,
+            y: radius * Math.sin(angle) + this.centerY
+        };
+    }
+
+    endGame() {
+        if (this.hasEnded) return;
+        this.hasEnded = true;
+
+        let bestScore = parseInt(localStorage.getItem(BEST_SCORE_KEY) || '0', 10) || 0;
+        if (this.score > bestScore) {
+            bestScore = this.score;
+            localStorage.setItem(BEST_SCORE_KEY, String(bestScore));
+        }
+        this.scene.start('GameOver', { score: this.score, bestScore });
+    }
+}

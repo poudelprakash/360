@@ -15,3 +15,8 @@ body {
     border: 0;
     background: #faf8ef;
 }
+
+/* Keep the 800px canvas fully reachable on narrow viewports (scroll, never clip). */
+#game {
+    min-width: 800px;
+}
