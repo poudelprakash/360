@@ -10,9 +10,8 @@ const ENEMY_SCALE = 3.5;
 // Radians per 60 Hz frame (the Phaser 2 timing); scaled by elapsed time.
 const SHIELD_SPEED_PER_FRAME = 0.20;
 const FRAME_MS_AT_60_HZ = 1000 / 60;
-const TIMER_RING_RADIUS = CIRCLE_RADIUS + 14;
-const LIFE_PIP_RADIUS = 6;
-const LIFE_PIP_GAP = 8;
+const HEALTH_RING_RADIUS = CIRCLE_RADIUS + 14;
+const HEALTH_SEGMENT_GAP_RADIANS = 0.08;
 
 class Play extends Phaser.Scene {
     constructor() {
@@ -38,17 +37,15 @@ class Play extends Phaser.Scene {
         this.timerText = themeText(this, edge, edge - 8, '01:00', 'heading').setOrigin(0, 0);
         themeText(this, edge, edge + 40, 'TIME', 'caption', THEME.text.muted).setOrigin(0, 0);
 
-        this.livesPips = this.add.graphics();
-        this.livesText = themeText(this, this.scale.width - edge, edge + 40, '', 'caption', THEME.text.muted).setOrigin(1, 0);
-        this.updateLivesText();
 
-        // Countdown ring around the core: drains as the round runs out.
-        this.timerRing = this.add.graphics();
+        // Health ring around the core: one segment per life.
+        this.healthRing = this.add.graphics();
         this.add.graphics({ x: this.centerX, y: this.centerY })
             .fillStyle(THEME.colors.core, 1)
             .fillCircle(0, 0, CIRCLE_RADIUS);
 
         this.scoreText = themeText(this, this.centerX, this.centerY, '0', 'heading', THEME.text.onCore).setOrigin(0.5);
+        this.updateHealth();
 
         this.hitSound = this.sound.add('hit', { volume: 0.3 });
 
@@ -84,39 +81,32 @@ class Play extends Phaser.Scene {
         }
     }
 
-    // Lives as pips (filled = left, outlined = lost) plus a text label, so
-    // the count never depends on colour alone.
-    updateLivesText() {
-        const edge = THEME.spacing.extraLarge;
-        const pipStep = LIFE_PIP_RADIUS * 2 + LIFE_PIP_GAP;
-        const firstPipX = this.scale.width - edge - LIFE_PIP_RADIUS - (MAX_LIVES - 1) * pipStep;
-        const pipY = edge + 12;
-
-        this.livesPips.clear();
-        for (let lifeIndex = 0; lifeIndex < MAX_LIVES; lifeIndex++) {
-            const pipX = firstPipX + lifeIndex * pipStep;
-            if (lifeIndex < this.lives) {
-                this.livesPips.fillStyle(THEME.colors.core, 1);
-                this.livesPips.fillCircle(pipX, pipY, LIFE_PIP_RADIUS);
-            } else {
-                this.livesPips.lineStyle(2, THEME.colors.track, 1);
-                this.livesPips.strokeCircle(pipX, pipY, LIFE_PIP_RADIUS - 1);
-            }
-        }
-        this.livesText.setText(this.lives + ' / ' + MAX_LIVES + ' LIVES');
+    // Lives are shown only by the health ring around the core.
+    updateHealth() {
+        this.drawHealthRing();
     }
 
-    drawTimerRing(remainingFraction) {
-        const startAngle = -Math.PI / 2;
-        this.timerRing.clear();
-        this.timerRing.lineStyle(4, THEME.colors.track, 1);
-        this.timerRing.strokeCircle(this.centerX, this.centerY, TIMER_RING_RADIUS);
-        if (remainingFraction > 0) {
-            this.timerRing.lineStyle(4, THEME.colors.core, 1);
-            this.timerRing.beginPath();
-            this.timerRing.arc(this.centerX, this.centerY, TIMER_RING_RADIUS,
-                startAngle, startAngle + remainingFraction * Math.PI * 2);
-            this.timerRing.strokePath();
+    healthColor() {
+        if (this.lives >= 8) return THEME.colors.healthFull;
+        if (this.lives >= 5) return THEME.colors.healthGood;
+        if (this.lives >= 3) return THEME.colors.healthLow;
+        return THEME.colors.healthCritical;
+    }
+
+    // Ten segments clockwise from the top: remaining lives in the health
+    // colour, lost ones in the track colour.
+    drawHealthRing() {
+        const segmentAngle = (Math.PI * 2) / MAX_LIVES;
+        const topAngle = -Math.PI / 2;
+        this.healthRing.clear();
+        for (let segmentIndex = 0; segmentIndex < MAX_LIVES; segmentIndex++) {
+            const isRemaining = segmentIndex < this.lives;
+            const startAngle = topAngle + segmentIndex * segmentAngle + HEALTH_SEGMENT_GAP_RADIANS / 2;
+            const endAngle = startAngle + segmentAngle - HEALTH_SEGMENT_GAP_RADIANS;
+            this.healthRing.lineStyle(6, isRemaining ? this.healthColor() : THEME.colors.track, 1);
+            this.healthRing.beginPath();
+            this.healthRing.arc(this.centerX, this.centerY, HEALTH_RING_RADIUS, startAngle, endAngle);
+            this.healthRing.strokePath();
         }
     }
 
@@ -138,7 +128,7 @@ class Play extends Phaser.Scene {
             if (offsetX * offsetX + offsetY * offsetY < radiusSquared) {
                 bullet.destroy();
                 this.lives--;
-                this.updateLivesText();
+                this.updateHealth();
                 if (this.lives <= 0) {
                     this.endGame('lives');
                 }
@@ -247,7 +237,6 @@ class Play extends Phaser.Scene {
 
     updateTimer() {
         const remainingMs = this.roundTimer.getRemaining();
-        this.drawTimerRing(remainingMs / ROUND_DURATION_MS);
         const totalSeconds = Math.ceil(remainingMs / 1000);
         const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
         const seconds = String(totalSeconds % 60).padStart(2, '0');

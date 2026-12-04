@@ -84,7 +84,7 @@ global.window = { devicePixelRatio: 1, matchMedia: () => ({ matches: false }) };
 const gameSources = ['theme.js', 'best-score.js', 'play.js']
     .map((fileName) => fileSystem.readFileSync(path.join(__dirname, '..', 'js', fileName), 'utf8'))
     .join('\n');
-const PlayScene = new Function(gameSources + '\nreturn Play;')();
+const { PlayScene, THEME_COLORS } = new Function(gameSources + '\nreturn { PlayScene: Play, THEME_COLORS: THEME.colors };')();
 
 function makePlayScene() {
     const playScene = new PlayScene();
@@ -170,14 +170,13 @@ const frameMs = 1000 / 60;
 // ---- GR-001: loss condition
 {
     const playScene = makePlayScene();
-    check('GR-001 starts with 10 lives', playScene.lives === 10 && playScene.livesText.content === '10 / 10 LIVES');
+    check('GR-001 starts with 10 lives', playScene.lives === 10);
     const bulletOutsideCircle = playScene.redBullets.create(400 + 100, 300, 'redBullet');
     playScene.checkMissedBullets();
     check('GR-001 bullet outside circle does not cost life', playScene.lives === 10 && !bulletOutsideCircle.isDestroyed);
     const bulletInsideCircle = playScene.redBullets.create(400 + 30, 300, 'redBullet'); // inside the 40px radius
     playScene.checkMissedBullets();
     check('GR-001 bullet inside circle costs a life', playScene.lives === 9 && bulletInsideCircle.isDestroyed);
-    check('GR-001 HUD lives text updates', playScene.livesText.content === '9 / 10 LIVES', playScene.livesText.content);
     for (let missIndex = 0; missIndex < 9; missIndex++) {
         playScene.redBullets.create(400, 300, 'redBullet');
     }
@@ -299,6 +298,16 @@ function makeIncomingBullet(playScene, centerDistance, approachAngle) {
     const bullet = makeIncomingBullet(playScene, 200, Math.PI); // opposite side
     playScene.reflectBulletsHittingShield(frameMs);
     check('bullet on the far side is not reflected', !bullet.isDestroyed);
+}
+
+// ---- Health ring colour follows remaining lives
+{
+    const playScene = makePlayScene();
+    const colorAt = (lives) => { playScene.lives = lives; return playScene.healthColor(); };
+    check('health ring is green at 10 and 8 lives', colorAt(10) === THEME_COLORS.healthFull && colorAt(8) === THEME_COLORS.healthFull);
+    check('health ring is yellow at 7 and 5 lives', colorAt(7) === THEME_COLORS.healthGood && colorAt(5) === THEME_COLORS.healthGood);
+    check('health ring is orange at 4 and 3 lives', colorAt(4) === THEME_COLORS.healthLow && colorAt(3) === THEME_COLORS.healthLow);
+    check('health ring is red at 2 and 1 lives', colorAt(2) === THEME_COLORS.healthCritical && colorAt(1) === THEME_COLORS.healthCritical);
 }
 
 console.log(failureCount === 0 ? '\nALL TESTS PASSED' : `\n${failureCount} FAILURE(S)`);

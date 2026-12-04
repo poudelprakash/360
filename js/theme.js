@@ -12,7 +12,12 @@ const THEME = {
         accentHover: 0xffcd66,
         // Hostile: enemies and their bullets.
         hostile: 0xff6b57,
-        track: 0x4a403a
+        track: 0x4a403a,
+        // Health ring around the core, from full to nearly out.
+        healthFull: 0x5cc97b,
+        healthGood: 0xf2d04b,
+        healthLow: 0xf5933b,
+        healthCritical: 0xff5a4f
     },
     // CSS colours for text, matching the numeric colours above.
     text: {
