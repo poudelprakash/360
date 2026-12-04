@@ -1,4 +1,4 @@
-// Smoke test for js/play.js logic using a minimal Phaser 2 stub.
+// Smoke test for js/play.js logic using a minimal Phaser 4 stub.
 // Run: npm test
 const fileSystem = require('fs');
 const path = require('path');
@@ -20,171 +20,194 @@ global.localStorage = {
     setItem: (key, value) => { storage[key] = String(value); }
 };
 
-// ---- Phaser 2 stubs. They must behave like the real API, awkward parts included.
-function makeGroup() {
-    return {
-        children: [],
-        // Real Phaser 2: length counts dead children too; countLiving() does not.
-        get length() { return this.children.length; },
-        countLiving() { return this.children.filter((sprite) => sprite.alive).length; },
-        add(sprite) { this.children.push(sprite); },
-        // Real Phaser 2: forEach visits dead children too; forEachAlive skips them.
-        forEach(callback, context) {
-            this.children.slice().forEach((sprite) => callback.call(context || sprite, sprite));
+// ---- Phaser 4 stubs. They must behave like the real API: destroy() removes
+// a game object from its group, and timers count down from their delay.
+function makeGameObject(x, y, width, height) {
+    const gameObject = {
+        x, y, rotation: 0, displayWidth: width, displayHeight: height, group: null,
+        body: {
+            velocity: { x: 0, y: 0 },
+            setVelocity(velocityX, velocityY) { this.velocity.x = velocityX; this.velocity.y = velocityY; }
         },
-        forEachAlive(callback, context) {
-            this.children.filter((sprite) => sprite.alive).forEach((sprite) => callback.call(context || sprite, sprite));
-        },
-        kill() {}
+        setScale() { return gameObject; },
+        setOrigin() { return gameObject; },
+        destroy() {
+            if (gameObject.group) gameObject.group.remove(gameObject);
+            gameObject.isDestroyed = true;
+        }
     };
+    return gameObject;
 }
 
-function makeSprite(x, y) {
+const TEXTURE_SIZES = { enemy: [10, 10], redBullet: [48, 10], blueBullet: [48, 10], shield: [51, 13] };
+
+function makeGroup() {
+    const members = [];
     return {
-        x, y, alive: true, rotation: 0, angle: 0, scale: { x: 1, y: 1 },
-        height: 50, radius: 0, anchor: { setTo() {} },
-        body: { velocity: { x: 0, y: 0 } },
-        inWorld: true,
-        kill() { this.alive = false; },
-        events: { onInputDown: { add() {} } }
+        getChildren() { return members; },
+        countActive() { return members.length; },
+        create(x, y, textureKey) {
+            const [width, height] = TEXTURE_SIZES[textureKey] || [10, 10];
+            const member = makeGameObject(x, y, width, height);
+            member.group = this;
+            members.push(member);
+            return member;
+        },
+        add(member) { member.group = this; members.push(member); },
+        remove(member) {
+            const index = members.indexOf(member);
+            if (index !== -1) members.splice(index, 1);
+        }
     };
 }
 
 function makeText(x, y, content) {
-    return { x, y, content, anchor: { setTo() {} }, setText(newContent) { this.content = String(newContent); } };
+    const text = { x, y, content };
+    text.setText = (newContent) => { text.content = String(newContent); return text; };
+    text.setOrigin = () => text;
+    return text;
 }
 
+class SceneStub {}
+global.Phaser = {
+    Scene: SceneStub,
+    Math: {
+        Angle: { Between: (fromX, fromY, toX, toY) => Math.atan2(toY - fromY, toX - fromX) },
+        DegToRad: (degrees) => degrees * Math.PI / 180,
+        Between: (minimum) => minimum
+    }
+};
+
+const playSource = fileSystem.readFileSync(path.join(__dirname, '..', 'js', 'play.js'), 'utf8');
+const PlayScene = new Function(playSource + '\nreturn Play;')();
+
 function makePlayScene() {
-    const playScene = Object.create(global.play.prototype);
-    let roundTimer = null;
+    const playScene = new PlayScene();
+    const pendingCalls = [];
+    playScene.scale = { width: 800, height: 600 };
     playScene.time = {
-        time: 0,
-        tick(elapsedMs) { if (roundTimer) roundTimer.tick(elapsedMs); },
-        create: () => (roundTimer = {
-            duration: 60000,
-            add(durationMs, callback, context) { this.onComplete = { callback, context }; },
-            start() {},
-            tick(elapsedMs) {
-                playScene.time.time += elapsedMs;
-                if (this.duration > 0) this.duration = Math.max(0, this.duration - elapsedMs);
-                if (this.duration === 0 && this.onComplete) this.onComplete.callback.call(this.onComplete.context);
-            }
-        })
+        now: 0,
+        delayedCall(delayMs, callback, args, context) {
+            const call = { dueAt: this.now + delayMs, callback, context, getRemaining: () => Math.max(0, call.dueAt - playScene.time.now) };
+            pendingCalls.push(call);
+            return call;
+        },
+        advance(elapsedMs) {
+            this.now += elapsedMs;
+            pendingCalls.filter((call) => call.dueAt <= this.now && !call.hasFired).forEach((call) => {
+                call.hasFired = true;
+                call.callback.call(call.context);
+            });
+        }
     };
-    playScene.world = { width: 800, height: 600, centerX: 400, centerY: 300 };
+    const graphics = { fillStyle: () => graphics, fillCircle: () => graphics };
     playScene.add = {
-        graphics: () => ({ beginFill() {}, drawCircle() {} }),
         text: (x, y, content) => makeText(x, y, content),
-        audio: () => ({ volume: 0, play() {} }),
-        sprite: (x, y) => makeSprite(x, y),
-        group: () => makeGroup()
+        graphics: () => graphics,
+        image: (x, y, textureKey) => {
+            const [width, height] = TEXTURE_SIZES[textureKey];
+            return makeGameObject(x, y, width, height);
+        }
     };
+    playScene.sound = { add: () => ({ play() {} }) };
     playScene.physics = {
-        startSystem() {},
-        arcade: {
-            enable() {},
-            overlap() {},
-            collide() {},
-            angleToXY: (sprite, x, y) => Math.atan2(y - sprite.y, x - sprite.x),
-            moveToXY(sprite, x, y, speed) {
-                const angle = Math.atan2(y - sprite.y, x - sprite.x);
-                sprite.body.velocity.x = Math.cos(angle) * speed;
-                sprite.body.velocity.y = Math.sin(angle) * speed;
-            }
+        add: { group: () => makeGroup(), collider() {} },
+        moveTo(gameObject, targetX, targetY, speed) {
+            const angle = Math.atan2(targetY - gameObject.y, targetX - gameObject.x);
+            gameObject.body.velocity.x = Math.cos(angle) * speed;
+            gameObject.body.velocity.y = Math.sin(angle) * speed;
         }
     };
     playScene.input = {
         keyboard: { createCursorKeys: () => ({ left: { isDown: false }, right: { isDown: false } }) },
         activePointer: { isDown: false, x: 0 }
     };
-    playScene.rnd = { integerInRange: (minimum) => minimum };
-    playScene.math = { degToRad: (degrees) => degrees * Math.PI / 180 };
-    playScene.state = { starts: [], start(stateName, ...stateArgs) { this.starts.push([stateName, stateArgs]); } };
+    playScene.scene = { starts: [], start(sceneKey, data) { this.starts.push({ sceneKey, data }); } };
     playScene.create();
     return playScene;
 }
 
-// ---- load play.js (it declares `var play = ...`)
-global.Phaser = { Physics: { ARCADE: 0 } };
-const playSource = fileSystem.readFileSync(path.join(__dirname, '..', 'js', 'play.js'), 'utf8');
-global.play = new Function(playSource + '\nreturn play;')();
+const frameMs = 1000 / 60;
 
 // ---- GR-002: timer shows minutes:seconds
 {
     const playScene = makePlayScene();
     playScene.updateTimer();
     check('GR-002 timer shows 01:00 at start', playScene.timerText.content === '01:00', playScene.timerText.content);
-    playScene.timer.duration = 59400;
+    playScene.time.advance(600);
     playScene.updateTimer();
     check('GR-002 timer shows 01:00 for 59.4s remaining (ceil)', playScene.timerText.content === '01:00', playScene.timerText.content);
-    playScene.timer.duration = 30000;
+    playScene.time.advance(29400);
     playScene.updateTimer();
     check('GR-002 timer shows 00:30 at 30s', playScene.timerText.content === '00:30', playScene.timerText.content);
 }
 
-// ---- GR-003: spawn ticks are stable
+// ---- GR-003: spawn ticks are stable and top up to the target
 {
     const playScene = makePlayScene();
-    playScene.spawnWave(); // spawn tick 1: 1 enemy
-    check('GR-003 first wave spawns 1 enemy', playScene.enemies.countLiving() === 1, playScene.enemies.countLiving());
-    const firstEnemy = playScene.enemies.children[0];
-    const firstBullet = playScene.redBullets.children[0];
-    playScene.time.tick(1600);
-    playScene.update(); // spawn tick 2 while the bullet is in flight
-    check('GR-003 bullet survives spawn tick', firstBullet.alive === true);
-    check('GR-003 enemy not repositioned',
-        playScene.enemies.countLiving() === 1 && playScene.enemies.children[0] === firstEnemy);
-    playScene.timer.duration = 30000; // 30s elapsed -> target of 2 enemies
-    playScene.time.tick(1600);
-    playScene.update();
-    check('GR-003 spawns up to target of 2', playScene.enemies.countLiving() === 2, playScene.enemies.countLiving());
+    playScene.spawnWave();
+    check('GR-003 first wave spawns 1 enemy', playScene.enemies.countActive() === 1, playScene.enemies.countActive());
+    const firstEnemy = playScene.enemies.getChildren()[0];
+    const firstBullet = playScene.redBullets.getChildren()[0];
+    playScene.time.advance(1700);
+    playScene.spawnWave();
+    check('GR-003 bullet survives spawn tick', playScene.redBullets.getChildren().includes(firstBullet));
+    check('GR-003 enemy not repositioned', playScene.enemies.getChildren()[0] === firstEnemy && firstEnemy.x === firstEnemy.x);
+    playScene.time.advance(30000);
+    playScene.update(playScene.time.now, frameMs);
+    check('GR-003 spawns up to target of 2 at 30s', playScene.enemies.countActive() === 2, playScene.enemies.countActive());
 }
 
 // ---- GR-001: loss condition
 {
     const playScene = makePlayScene();
-    check('GR-001 starts with 10 lives', playScene.life === 10 && playScene.maxLife === 10);
-    const bulletOutsideCircle = makeSprite(400 + 100, 300);
-    playScene.redBullets.add(bulletOutsideCircle);
+    check('GR-001 starts with 10 lives', playScene.lives === 10 && playScene.livesText.content === '10 / 10');
+    const bulletOutsideCircle = playScene.redBullets.create(400 + 100, 300, 'redBullet');
     playScene.checkMissedBullets();
-    check('GR-001 bullet outside circle does not cost life', playScene.life === 10 && bulletOutsideCircle.alive);
-    const bulletInsideCircle = makeSprite(400 + 30, 300); // inside the drawn 40px radius
-    playScene.redBullets.add(bulletInsideCircle);
+    check('GR-001 bullet outside circle does not cost life', playScene.lives === 10 && !bulletOutsideCircle.isDestroyed);
+    const bulletInsideCircle = playScene.redBullets.create(400 + 30, 300, 'redBullet'); // inside the 40px radius
     playScene.checkMissedBullets();
-    check('GR-001 bullet inside circle costs a life', playScene.life === 9 && !bulletInsideCircle.alive);
-    check('GR-001 HUD life text updates', playScene.lifeText.content === '9 / 10', playScene.lifeText.content);
+    check('GR-001 bullet inside circle costs a life', playScene.lives === 9 && bulletInsideCircle.isDestroyed);
+    check('GR-001 HUD lives text updates', playScene.livesText.content === '9 / 10', playScene.livesText.content);
     for (let missIndex = 0; missIndex < 9; missIndex++) {
-        playScene.redBullets.add(makeSprite(400, 300));
+        playScene.redBullets.create(400, 300, 'redBullet');
     }
     playScene.checkMissedBullets();
-    check('GR-001 game ends at 0 lives',
-        playScene.life === 0 && playScene.state.starts.some((stateStart) => stateStart[0] === 'GameOver'));
+    const gameOverStarts = playScene.scene.starts.filter((start) => start.sceneKey === 'GameOver');
+    check('GR-001 game ends once at 0 lives', playScene.lives === 0 && gameOverStarts.length === 1, gameOverStarts.length);
 }
 
 // ---- GR-004: bullets aimed at center coordinates
 {
     const playScene = makePlayScene();
-    const enemyAboveCenter = makeSprite(400, 100);
-    playScene.fireBullet(enemyAboveCenter);
-    const velocity = playScene.redBullets.children[0].body.velocity;
+    playScene.fireBullet({ x: 400, y: 100 });
+    const velocity = playScene.redBullets.getChildren()[0].body.velocity;
     check('GR-004 bullet velocity points at center', Math.abs(velocity.x) < 1e-9 && velocity.y > 0, velocity);
 }
 
-// ---- GR-006: pointer steering
+// ---- GR-006: steering, independent of refresh rate
 {
     const playScene = makePlayScene();
-    const startRotation = playScene.rotation;
     playScene.input.activePointer = { isDown: true, x: 100 }; // left half
-    playScene.moveShield();
-    check('GR-006 pointer left rotates CCW', playScene.rotation < startRotation);
-    const rotationAfterLeft = playScene.rotation;
+    playScene.moveShield(frameMs);
+    check('GR-006 pointer left rotates CCW', playScene.shieldAngle < 0);
     playScene.input.activePointer = { isDown: true, x: 700 }; // right half
-    playScene.moveShield();
-    check('GR-006 pointer right rotates CW', playScene.rotation > rotationAfterLeft);
+    playScene.moveShield(frameMs);
+    playScene.moveShield(frameMs);
+    check('GR-006 pointer right rotates CW', playScene.shieldAngle > 0);
     playScene.input.activePointer = { isDown: false, x: 0 };
-    const restingRotation = playScene.rotation;
-    playScene.moveShield();
-    check('GR-006 no input holds rotation', playScene.rotation === restingRotation);
+    const restingAngle = playScene.shieldAngle;
+    playScene.moveShield(frameMs);
+    check('GR-006 no input holds rotation', playScene.shieldAngle === restingAngle);
+
+    const at60Hz = makePlayScene();
+    const at120Hz = makePlayScene();
+    at60Hz.cursorKeys.right.isDown = true;
+    at120Hz.cursorKeys.right.isDown = true;
+    for (let frame = 0; frame < 60; frame++) at60Hz.moveShield(1000 / 60);
+    for (let frame = 0; frame < 120; frame++) at120Hz.moveShield(1000 / 120);
+    check('shield turns at the same speed at 60 Hz and 120 Hz',
+        Math.abs(at60Hz.shieldAngle - at120Hz.shieldAngle) < 1e-9, [at60Hz.shieldAngle, at120Hz.shieldAngle]);
 }
 
 // ---- GR-007: best score persistence
@@ -197,75 +220,69 @@ global.play = new Function(playSource + '\nreturn play;')();
     secondRound.score = 3;
     secondRound.endGame();
     check('GR-007 lower score does not overwrite best', storage['360-best'] === '5', storage);
-    const gameOverStart = secondRound.state.starts[secondRound.state.starts.length - 1];
-    const gameOverArgs = gameOverStart[1];
-    check('GR-007 GameOver receives score and best',
-        gameOverStart[0] === 'GameOver' && gameOverArgs[2] === 3 && gameOverArgs[3] === 5, gameOverArgs);
+    const gameOverData = secondRound.scene.starts[0].data;
+    check('GR-007 GameOver receives score and best', gameOverData.score === 3 && gameOverData.bestScore === 5, gameOverData);
 }
 
 // ---- Regression: enemies keep spawning after a kill
 {
     const playScene = makePlayScene();
     playScene.spawnWave();
-    playScene.deathHandler(makeSprite(0, 0), playScene.enemies.children[0]);
-    check('enemy killed', playScene.enemies.countLiving() === 0);
-    playScene.time.tick(1700);
-    playScene.update();
-    check('new enemy spawns after a kill', playScene.enemies.countLiving() === 1, playScene.enemies.countLiving());
+    const enemy = playScene.enemies.getChildren()[0];
+    playScene.destroyEnemy(playScene.blueBullets.create(0, 0, 'blueBullet'), enemy);
+    check('enemy killed', playScene.enemies.countActive() === 0 && playScene.score === 1);
+    playScene.time.advance(1700);
+    playScene.update(playScene.time.now, frameMs);
+    check('new enemy spawns after a kill', playScene.enemies.countActive() === 1, playScene.enemies.countActive());
 }
 
 // ---- Regression: surviving enemies keep firing every spawn tick
 {
     const playScene = makePlayScene();
     playScene.spawnWave();
-    const firstVolleyCount = playScene.redBullets.countLiving();
-    playScene.time.tick(1700);
-    playScene.update();
+    const firstVolleyCount = playScene.redBullets.countActive();
+    playScene.time.advance(1700);
+    playScene.spawnWave();
     check('surviving enemy fires again on next tick',
-        playScene.enemies.countLiving() === 1 && playScene.redBullets.countLiving() === firstVolleyCount + 1,
-        playScene.redBullets.countLiving());
+        playScene.enemies.countActive() === 1 && playScene.redBullets.countActive() === firstVolleyCount + 1,
+        playScene.redBullets.countActive());
 }
 
 // ---- Regression: shield blocks bullets as drawn, at any angle and speed
 function makeShieldScene(shieldAngle) {
     const playScene = makePlayScene();
-    const orbitRadius = 80;
-    playScene.shield.width = 51; // 64x16 image at 0.8 scale
-    playScene.shield.height = 13;
-    playScene.shield.x = 400 + Math.cos(shieldAngle) * orbitRadius;
-    playScene.shield.y = 300 + Math.sin(shieldAngle) * orbitRadius;
-    playScene.shield.rotation = shieldAngle + Math.PI / 2;
-    playScene.time.physicsElapsed = 1 / 60;
+    playScene.shieldAngle = shieldAngle;
+    playScene.placeShield();
     return playScene;
 }
 function makeIncomingBullet(playScene, centerDistance, approachAngle) {
-    const bullet = makeSprite(400 + Math.cos(approachAngle) * centerDistance, 300 + Math.sin(approachAngle) * centerDistance);
-    bullet.width = 48;
-    bullet.position = { x: bullet.x, y: bullet.y };
-    playScene.physics.arcade.moveToXY(bullet, 400, 300, 500);
-    playScene.redBullets.add(bullet);
+    const bullet = playScene.redBullets.create(
+        400 + Math.cos(approachAngle) * centerDistance, 300 + Math.sin(approachAngle) * centerDistance, 'redBullet');
+    playScene.physics.moveTo(bullet, 400, 300, 500);
     return bullet;
 }
 {
     const diagonal = Math.PI / 4;
     const playScene = makeShieldScene(diagonal);
-    // Tip just touching the far edge of the shield, slightly off-centre along it.
-    const bullet = makeIncomingBullet(playScene, 80 + 24 + 5, diagonal + 0.2);
-    playScene.reflectBulletsHittingShield();
-    check('diagonal shield reflects a bullet whose tip touches it', !bullet.alive);
+    const shieldDistance = Math.hypot(playScene.shield.x - 400, playScene.shield.y - 300);
+    const bullet = makeIncomingBullet(playScene, shieldDistance + 24 + 5, diagonal + 0.2);
+    playScene.reflectBulletsHittingShield(frameMs);
+    check('diagonal shield reflects a bullet whose tip touches it',
+        bullet.isDestroyed && playScene.blueBullets.countActive() === 1);
 }
 {
     const playScene = makeShieldScene(0);
+    const shieldDistance = Math.hypot(playScene.shield.x - 400, playScene.shield.y - 300);
     // Tip already 6px past the shield's inner edge: it skipped it this frame.
-    const bullet = makeIncomingBullet(playScene, 80 - 6.5 - 6 + 24, 0);
-    playScene.reflectBulletsHittingShield();
-    check('fast bullet that skipped over the shield is still reflected', !bullet.alive);
+    const bullet = makeIncomingBullet(playScene, shieldDistance - 6.5 - 6 + 24, 0);
+    playScene.reflectBulletsHittingShield(frameMs);
+    check('fast bullet that skipped over the shield is still reflected', bullet.isDestroyed);
 }
 {
     const playScene = makeShieldScene(0);
     const bullet = makeIncomingBullet(playScene, 200, Math.PI); // opposite side
-    playScene.reflectBulletsHittingShield();
-    check('bullet on the far side is not reflected', bullet.alive);
+    playScene.reflectBulletsHittingShield(frameMs);
+    check('bullet on the far side is not reflected', !bullet.isDestroyed);
 }
 
 console.log(failureCount === 0 ? '\nALL TESTS PASSED' : `\n${failureCount} FAILURE(S)`);

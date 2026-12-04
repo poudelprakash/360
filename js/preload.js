@@ -1,35 +1,37 @@
-var preload = function (game) {
+class Preload extends Phaser.Scene {
+    constructor() {
+        super('Preload');
+    }
 
-};
+    preload() {
+        const centerX = this.scale.width / 2;
+        const centerY = this.scale.height / 2;
 
-preload.prototype = {
-    preload: function () {
-        var loadingText = this.add.text(this.world.centerX, this.world.centerY - 30, 'Loading', {
-            font: '28px roboto_slabregular',
-            fill: '#fff'
+        this.add.text(centerX, centerY - 30, 'Loading', {
+            fontFamily: 'roboto_slabregular',
+            fontSize: '28px',
+            color: '#fff'
+        }).setOrigin(0.5);
+
+        // Reveal the loading bar left to right as files arrive (the Phaser 2
+        // version did this with setPreloadSprite).
+        const loading = this.add.image(centerX, centerY, 'loading').setOrigin(0.5);
+        loading.setCrop(0, 0, 0, loading.height);
+        this.load.on('progress', (value) => {
+            loading.setCrop(0, 0, loading.width * value, loading.height);
         });
-        loadingText.anchor.setTo(0.5);
-
-        this.loading = this.add.sprite(this.world.centerX, this.world.centerY, 'loading');
-        this.loading.anchor.setTo(0.5);
-        this.load.setPreloadSprite(this.loading);
 
         this.load.image('shield', 'assets/images/reflector.png');
         this.load.image('redBullet', 'assets/images/red-bullet.png');
-        this.load.image('blueBullet', 'assets/images/blue-bullet.png')
+        this.load.image('blueBullet', 'assets/images/blue-bullet.png');
         this.load.image('enemy', 'assets/images/enemy.png');
 
         this.load.audio('hit', 'assets/audio/hit.wav');
         this.load.audio('music', 'assets/audio/music.mp3');
-    },
+    }
 
-    create: function () {
-        this.loading.cropEnabled = false;
-    },
-
-    update: function () {
-        if (this.cache.isSoundDecoded('music')) {
-            this.state.start('GameStart');
-        }
+    create() {
+        // Audio is decoded before the loader completes, so no decode polling.
+        this.scene.start('GameStart');
     }
 }
