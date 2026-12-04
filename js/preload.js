@@ -44,7 +44,7 @@ class Preload extends Phaser.Scene {
 
         paintCapsule('shield', 64, 16, THEME.colors.accent);
         paintCapsule('redBullet', 48, 10, THEME.colors.hostile);
-        paintCapsule('blueBullet', 48, 10, THEME.colors.accent);
+        paintCapsule('blueBullet', 48, 10, THEME.colors.reflected);
 
         painter.clear();
         painter.fillStyle(THEME.colors.hostile, 1);

@@ -7,9 +7,11 @@ const THEME = {
         surface: 0x2b2521,
         surfaceRaised: 0x372f2a,
         core: 0xf4ead9,
-        // The player's colour: shield, reflected bullets, primary actions.
+        // The player's colour: shield and primary actions.
         accent: 0xf6b93b,
         accentHover: 0xffcd66,
+        // Bullets the shield sends back: blue, as in the original game.
+        reflected: 0x4fb3ff,
         // Hostile: enemies and their bullets.
         hostile: 0xff6b57,
         track: 0x4a403a,

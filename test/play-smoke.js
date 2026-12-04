@@ -26,10 +26,14 @@ function makeGameObject(x, y, width, height) {
     const gameObject = {
         x, y, rotation: 0, displayWidth: width, displayHeight: height, group: null,
         body: {
+            enable: true,
             velocity: { x: 0, y: 0 },
             setVelocity(velocityX, velocityY) { this.velocity.x = velocityX; this.velocity.y = velocityY; }
         },
+        scale: 1,
         setScale() { return gameObject; },
+        setTint() { return gameObject; },
+        setTintMode() { return gameObject; },
         setOrigin() { return gameObject; },
         destroy() {
             if (gameObject.group) gameObject.group.remove(gameObject);
@@ -74,6 +78,7 @@ function makeText(x, y, content) {
 class SceneStub {}
 global.Phaser = {
     Scene: SceneStub,
+    TintModes: { FILL: 1 },
     Math: {
         Angle: { Between: (fromX, fromY, toX, toY) => Math.atan2(toY - fromY, toX - fromX) },
         DegToRad: (degrees) => degrees * Math.PI / 180,
@@ -113,6 +118,7 @@ function makePlayScene() {
     playScene.add = {
         text: (x, y, content) => makeText(x, y, content),
         graphics: () => graphics,
+        rectangle: (x, y, width, height) => makeGameObject(x, y, width, height),
         image: (x, y, textureKey) => {
             const [width, height] = TEXTURE_SIZES[textureKey];
             return makeGameObject(x, y, width, height);
@@ -120,7 +126,9 @@ function makePlayScene() {
     };
     playScene.sound = { add: () => ({ play() {} }) };
     playScene.cameras = { main: { fadeIn() {} } };
-    playScene.tweens = { add() {}, killTweensOf() {} };
+    // Tweens finish at once in tests, so onComplete cleanup still runs.
+    playScene.tweens = { add(config) { if (config.onComplete) config.onComplete(); }, killTweensOf() {} };
+    playScene.cache = { audio: { exists: () => true } };
     playScene.physics = {
         add: { group: () => makeGroup(), collider() {} },
         moveTo(gameObject, targetX, targetY, speed) {
@@ -337,6 +345,46 @@ function makeIncomingBullet(playScene, centerDistance, approachAngle) {
     }
     global.Phaser.Math.Between = originalBetween;
     check('no spawn angle falls within 25 degrees of straight up', spawnedUnderChip === 0, spawnedUnderChip);
+}
+
+// ---- Stopwatch hand ticks: still within a second, one twelfth turn per second
+{
+    const playScene = makePlayScene();
+    const tickAngle = Math.PI * 2 / 12;
+    const pointingUp = -Math.PI / 2;
+    const near = (actual, expected) => Math.abs(actual - expected) < 1e-9;
+    check('hand points up at the start', near(playScene.stopwatchHandAngle(0), pointingUp));
+    check('hand holds still late in a second', near(playScene.stopwatchHandAngle(2500), playScene.stopwatchHandAngle(2900)));
+    check('hand has made 3 ticks after 3.5s', near(playScene.stopwatchHandAngle(3500), pointingUp + 3 * tickAngle));
+    check('hand is mid-snap just after a second starts',
+        playScene.stopwatchHandAngle(3030) > pointingUp + 2 * tickAngle && playScene.stopwatchHandAngle(3030) < pointingUp + 3 * tickAngle);
+}
+
+// ---- A destroyed enemy leaves play at once and can't be hit twice
+{
+    const playScene = makePlayScene();
+    playScene.spawnWave();
+    const enemy = playScene.enemies.getChildren()[0];
+    playScene.destroyEnemy(playScene.blueBullets.create(0, 0, 'blueBullet'), enemy);
+    check('destroyed enemy is out of the enemy group and its body is off',
+        !playScene.enemies.getChildren().includes(enemy) && enemy.body.enable === false);
+    check('destroyed enemy is removed once its burst finishes', enemy.isDestroyed === true);
+    check('the kill scores exactly one point', playScene.score === 1, playScene.score);
+}
+
+// ---- Game still runs when its sounds failed to load
+{
+    const playScene = makePlayScene();
+    playScene.cache.audio.exists = () => false;
+    playScene.create();
+    playScene.shieldAngle = 0;
+    playScene.placeShield();
+    const shieldDistance = Math.hypot(playScene.shield.x - 400, playScene.shield.y - 300);
+    const bullet = playScene.redBullets.create(400 + shieldDistance + 24 + 3, 300, 'redBullet');
+    playScene.physics.moveTo(bullet, 400, 300, 500);
+    let threw = false;
+    try { playScene.reflectBulletsHittingShield(1000 / 60); } catch { threw = true; }
+    check('reflecting without a hit sound does not throw', !threw && bullet.isDestroyed);
 }
 
 console.log(failureCount === 0 ? '\nALL TESTS PASSED' : `\n${failureCount} FAILURE(S)`);

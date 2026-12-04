@@ -13,6 +13,11 @@ const FRAME_MS_AT_60_HZ = 1000 / 60;
 const URGENT_SECONDS = 10;
 const TIMER_CHIP = { width: 156, height: 56, top: 24, iconRadius: 12 };
 const TIMER_BLOCKED_HALF_ARC_DEGREES = 25;
+// The stopwatch hand ticks once a second, a twelfth of a turn per tick,
+// snapping into place over the first part of each second.
+const HAND_TICKS_PER_TURN = 12;
+const HAND_SNAP_MS = 120;
+const ENEMY_BURST = { durationMs: 360, shardCount: 8, shardSize: 9, shardDistance: 64, growScale: 1.5 };
 const HUD_DEPTH = 10;
 const HEALTH_RING_RADIUS = CIRCLE_RADIUS + 14;
 const HEALTH_SEGMENT_GAP_RADIANS = 0.08;
@@ -48,7 +53,8 @@ class Play extends Phaser.Scene {
         this.scoreText = themeText(this, this.centerX, this.centerY, '0', 'heading', THEME.text.onCore).setOrigin(0.5);
         this.updateHealth();
 
-        this.hitSound = this.sound.add('hit', { volume: 0.3 });
+        // Sound is optional: if it failed to load, the game still runs.
+        this.hitSound = this.cache.audio.exists('hit') ? this.sound.add('hit', { volume: 0.3 }) : null;
 
         this.enemies = this.physics.add.group();
         this.redBullets = this.physics.add.group();
@@ -141,7 +147,45 @@ class Play extends Phaser.Scene {
         this.score++;
         this.popScore();
         blueBullet.destroy();
-        enemy.destroy();
+        // Take the enemy out of play now (no more hits or shots), then animate.
+        this.enemies.remove(enemy);
+        enemy.body.enable = false;
+        this.playEnemyBurst(enemy);
+    }
+
+    // Short, flat break-up: the enemy flashes, swells and fades while shards
+    // fly outward. Reduced motion removes it at once.
+    playEnemyBurst(enemy) {
+        if (prefersReducedMotion()) {
+            enemy.destroy();
+            return;
+        }
+
+        enemy.setTint(0xffffff).setTintMode(Phaser.TintModes.FILL);
+        this.tweens.add({
+            targets: enemy,
+            scale: enemy.scale * ENEMY_BURST.growScale,
+            alpha: 0,
+            duration: ENEMY_BURST.durationMs,
+            ease: 'Cubic.easeOut',
+            onComplete: () => enemy.destroy()
+        });
+
+        for (let shardIndex = 0; shardIndex < ENEMY_BURST.shardCount; shardIndex++) {
+            const direction = (Math.PI * 2 * shardIndex) / ENEMY_BURST.shardCount + enemy.rotation;
+            const shard = this.add.rectangle(enemy.x, enemy.y, ENEMY_BURST.shardSize, ENEMY_BURST.shardSize, THEME.colors.hostile);
+            shard.rotation = direction;
+            this.tweens.add({
+                targets: shard,
+                x: enemy.x + Math.cos(direction) * ENEMY_BURST.shardDistance,
+                y: enemy.y + Math.sin(direction) * ENEMY_BURST.shardDistance,
+                scale: 0.5,
+                alpha: 0,
+                duration: ENEMY_BURST.durationMs,
+                ease: 'Cubic.easeOut',
+                onComplete: () => shard.destroy()
+            });
+        }
     }
 
     // Every spawn tick each surviving enemy fires again, then new enemies
@@ -216,7 +260,7 @@ class Play extends Phaser.Scene {
         const velocityY = redBullet.body.velocity.y;
 
         redBullet.destroy();
-        this.hitSound.play();
+        if (this.hitSound) this.hitSound.play();
 
         const blueBullet = this.blueBullets.create(x, y, 'blueBullet');
         blueBullet.setOrigin(0.5);
@@ -252,10 +296,21 @@ class Play extends Phaser.Scene {
         this.timerText = themeText(this, textLeft, chipCenterY, '1:00', 'hud').setOrigin(0, 0.5).setDepth(HUD_DEPTH);
     }
 
-    drawTimerIcon(remainingFraction, color) {
+    // Angle of the ticking hand for the time elapsed in the round.
+    stopwatchHandAngle(elapsedMs) {
+        const tickAngle = (Math.PI * 2) / HAND_TICKS_PER_TURN;
+        const completedTicks = Math.floor(elapsedMs / 1000);
+        const intoTickMs = elapsedMs % 1000;
+        const snapProgress = prefersReducedMotion() ? 1 : Math.min(1, intoTickMs / HAND_SNAP_MS);
+        const easedSnap = 1 - Math.pow(1 - snapProgress, 3);
+        const ticks = completedTicks === 0 ? 0 : completedTicks - 1 + easedSnap;
+        return -Math.PI / 2 + ticks * tickAngle;
+    }
+
+    drawTimerIcon(elapsedMs, color) {
         const { x, y } = this.timerIconCenter;
         const radius = TIMER_CHIP.iconRadius;
-        const handAngle = -Math.PI / 2 + (1 - remainingFraction) * Math.PI * 2;
+        const handAngle = this.stopwatchHandAngle(elapsedMs);
         this.timerIcon.clear();
         this.timerIcon.lineStyle(3, color, 1);
         this.timerIcon.strokeCircle(x, y, radius);
@@ -273,7 +328,7 @@ class Play extends Phaser.Scene {
 
         this.timerText.setText(minutes + ':' + seconds);
         this.timerText.setColor(isUrgent ? THEME.text.hostile : THEME.text.primary);
-        this.drawTimerIcon(remainingMs / ROUND_DURATION_MS, isUrgent ? THEME.colors.hostile : THEME.colors.core);
+        this.drawTimerIcon(ROUND_DURATION_MS - remainingMs, isUrgent ? THEME.colors.hostile : THEME.colors.core);
     }
 
     // Keyboard arrows, or hold the left/right half of the screen.

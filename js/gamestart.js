@@ -19,7 +19,8 @@ class GameStart extends Phaser.Scene {
 
         // Browsers block audio until the first user gesture; Phaser starts the
         // music as soon as the page is unlocked.
-        if (!this.sound.get('music')) {
+        // Music is optional: if it failed to load, the game still runs.
+        if (this.cache.audio.exists('music') && !this.sound.get('music')) {
             this.sound.add('music', { loop: true, volume: 0.6 }).play();
         }
 
