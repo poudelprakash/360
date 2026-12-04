@@ -25,11 +25,12 @@ const THEME = {
         muted: '#b3a596',
         onAccent: '#1e1a17',
         onCore: '#1e1a17',
-        accent: '#f6b93b'
+        accent: '#f6b93b',
+        hostile: '#ff6b57'
     },
     fontFamily: 'roboto_slabregular',
     // The game scales to fit the window, so sizes are on the large side.
-    fontSizes: { caption: 18, body: 22, label: 24, heading: 34, title: 84, display: 112 },
+    fontSizes: { caption: 18, body: 22, label: 24, hud: 30, heading: 34, title: 84, display: 112 },
     spacing: { extraSmall: 4, small: 8, medium: 16, large: 24, extraLarge: 40, huge: 56 },
     radii: { small: 8, medium: 16, pill: 999 },
     motion: { fastMs: 150, normalMs: 220 }

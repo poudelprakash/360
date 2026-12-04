@@ -66,6 +66,8 @@ function makeText(x, y, content) {
     text.setText = (newContent) => { text.content = String(newContent); return text; };
     text.setOrigin = () => text;
     text.setScale = () => text;
+    text.setColor = (color) => { text.color = color; return text; };
+    text.setDepth = () => text;
     return text;
 }
 
@@ -106,7 +108,7 @@ function makePlayScene() {
         }
     };
     const graphics = {};
-    ['clear', 'fillStyle', 'fillCircle', 'lineStyle', 'strokeCircle', 'beginPath', 'arc', 'strokePath']
+    ['clear', 'setDepth', 'fillStyle', 'fillCircle', 'fillRoundedRect', 'lineStyle', 'strokeCircle', 'lineBetween', 'beginPath', 'arc', 'strokePath']
         .forEach((methodName) => { graphics[methodName] = () => graphics; });
     playScene.add = {
         text: (x, y, content) => makeText(x, y, content),
@@ -142,13 +144,24 @@ const frameMs = 1000 / 60;
 {
     const playScene = makePlayScene();
     playScene.updateTimer();
-    check('GR-002 timer shows 01:00 at start', playScene.timerText.content === '01:00', playScene.timerText.content);
+    check('GR-002 timer shows 1:00 at start', playScene.timerText.content === '1:00', playScene.timerText.content);
     playScene.time.advance(600);
     playScene.updateTimer();
-    check('GR-002 timer shows 01:00 for 59.4s remaining (ceil)', playScene.timerText.content === '01:00', playScene.timerText.content);
+    check('GR-002 timer shows 1:00 for 59.4s remaining (ceil)', playScene.timerText.content === '1:00', playScene.timerText.content);
     playScene.time.advance(29400);
     playScene.updateTimer();
-    check('GR-002 timer shows 00:30 at 30s', playScene.timerText.content === '00:30', playScene.timerText.content);
+    check('GR-002 timer shows 0:30 at 30s', playScene.timerText.content === '0:30', playScene.timerText.content);
+}
+
+// ---- Timer turns urgent in the last 10 seconds
+{
+    const playScene = makePlayScene();
+    playScene.time.advance(49000);
+    playScene.updateTimer();
+    check('timer is not urgent at 0:11', playScene.timerText.color !== '#ff6b57', playScene.timerText.content);
+    playScene.time.advance(1000);
+    playScene.updateTimer();
+    check('timer turns coral at 0:10', playScene.timerText.content === '0:10' && playScene.timerText.color === '#ff6b57');
 }
 
 // ---- GR-003: spawn ticks are stable and top up to the target
@@ -308,6 +321,22 @@ function makeIncomingBullet(playScene, centerDistance, approachAngle) {
     check('health ring is yellow at 7 and 5 lives', colorAt(7) === THEME_COLORS.healthGood && colorAt(5) === THEME_COLORS.healthGood);
     check('health ring is orange at 4 and 3 lives', colorAt(4) === THEME_COLORS.healthLow && colorAt(3) === THEME_COLORS.healthLow);
     check('health ring is red at 2 and 1 lives', colorAt(2) === THEME_COLORS.healthCritical && colorAt(1) === THEME_COLORS.healthCritical);
+}
+
+// ---- Enemies never spawn behind the timer chip at the top
+{
+    const playScene = makePlayScene();
+    const originalBetween = global.Phaser.Math.Between;
+    let spawnedUnderChip = 0;
+    for (let degrees = 0; degrees <= 309; degrees++) {
+        global.Phaser.Math.Between = () => degrees;
+        const position = playScene.randomPointOnCircle(272);
+        const angleFromCenter = Math.atan2(position.y - 300, position.x - 400) * 180 / Math.PI;
+        const offTopDegrees = Math.abs(angleFromCenter + 90);
+        if (offTopDegrees < 25) spawnedUnderChip++;
+    }
+    global.Phaser.Math.Between = originalBetween;
+    check('no spawn angle falls within 25 degrees of straight up', spawnedUnderChip === 0, spawnedUnderChip);
 }
 
 console.log(failureCount === 0 ? '\nALL TESTS PASSED' : `\n${failureCount} FAILURE(S)`);

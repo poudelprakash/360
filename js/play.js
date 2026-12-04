@@ -10,6 +10,10 @@ const ENEMY_SCALE = 3.5;
 // Radians per 60 Hz frame (the Phaser 2 timing); scaled by elapsed time.
 const SHIELD_SPEED_PER_FRAME = 0.20;
 const FRAME_MS_AT_60_HZ = 1000 / 60;
+const URGENT_SECONDS = 10;
+const TIMER_CHIP = { width: 156, height: 56, top: 24, iconRadius: 12 };
+const TIMER_BLOCKED_HALF_ARC_DEGREES = 25;
+const HUD_DEPTH = 10;
 const HEALTH_RING_RADIUS = CIRCLE_RADIUS + 14;
 const HEALTH_SEGMENT_GAP_RADIANS = 0.08;
 
@@ -32,10 +36,7 @@ class Play extends Phaser.Scene {
         this.roundTimer = this.time.delayedCall(ROUND_DURATION_MS, this.endGame, ['time'], this);
 
         fadeSceneIn(this);
-        const edge = THEME.spacing.extraLarge;
-
-        this.timerText = themeText(this, edge, edge - 8, '01:00', 'heading').setOrigin(0, 0);
-        themeText(this, edge, edge + 40, 'TIME', 'caption', THEME.text.muted).setOrigin(0, 0);
+        this.createTimerChip();
 
 
         // Health ring around the core: one segment per life.
@@ -235,12 +236,44 @@ class Play extends Phaser.Scene {
         });
     }
 
+    // Timer chip, top centre: a stopwatch icon whose hand sweeps with the
+    // remaining time, then the countdown. Coral in the last 10 seconds.
+    createTimerChip() {
+        const chipLeft = this.centerX - TIMER_CHIP.width / 2;
+        const chipCenterY = TIMER_CHIP.top + TIMER_CHIP.height / 2;
+        this.add.graphics()
+            .setDepth(HUD_DEPTH)
+            .fillStyle(THEME.colors.surface, 1)
+            .fillRoundedRect(chipLeft, TIMER_CHIP.top, TIMER_CHIP.width, TIMER_CHIP.height, TIMER_CHIP.height / 2);
+
+        this.timerIconCenter = { x: chipLeft + THEME.spacing.large + TIMER_CHIP.iconRadius, y: chipCenterY + 2 };
+        this.timerIcon = this.add.graphics().setDepth(HUD_DEPTH);
+        const textLeft = this.timerIconCenter.x + TIMER_CHIP.iconRadius + THEME.spacing.medium;
+        this.timerText = themeText(this, textLeft, chipCenterY, '1:00', 'hud').setOrigin(0, 0.5).setDepth(HUD_DEPTH);
+    }
+
+    drawTimerIcon(remainingFraction, color) {
+        const { x, y } = this.timerIconCenter;
+        const radius = TIMER_CHIP.iconRadius;
+        const handAngle = -Math.PI / 2 + (1 - remainingFraction) * Math.PI * 2;
+        this.timerIcon.clear();
+        this.timerIcon.lineStyle(3, color, 1);
+        this.timerIcon.strokeCircle(x, y, radius);
+        this.timerIcon.fillStyle(color, 1);
+        this.timerIcon.fillRoundedRect(x - 4, y - radius - 7, 8, 4, 2);
+        this.timerIcon.lineBetween(x, y, x + Math.cos(handAngle) * (radius - 4), y + Math.sin(handAngle) * (radius - 4));
+    }
+
     updateTimer() {
         const remainingMs = this.roundTimer.getRemaining();
         const totalSeconds = Math.ceil(remainingMs / 1000);
-        const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
+        const minutes = Math.floor(totalSeconds / 60);
         const seconds = String(totalSeconds % 60).padStart(2, '0');
+        const isUrgent = totalSeconds <= URGENT_SECONDS;
+
         this.timerText.setText(minutes + ':' + seconds);
+        this.timerText.setColor(isUrgent ? THEME.text.hostile : THEME.text.primary);
+        this.drawTimerIcon(remainingMs / ROUND_DURATION_MS, isUrgent ? THEME.colors.hostile : THEME.colors.core);
     }
 
     // Keyboard arrows, or hold the left/right half of the screen.
@@ -265,8 +298,16 @@ class Play extends Phaser.Scene {
         this.shield.y = this.centerY + Math.sin(this.shieldAngle) * orbit;
     }
 
+    // Any angle except the arc behind the timer chip at the top, so enemies
+    // never hide under the HUD. 270 degrees is straight up.
     randomPointOnCircle(radius) {
-        const angle = Phaser.Math.DegToRad(Phaser.Math.Between(0, 360));
+        const blockedStart = 270 - TIMER_BLOCKED_HALF_ARC_DEGREES;
+        const blockedWidth = TIMER_BLOCKED_HALF_ARC_DEGREES * 2;
+        let degrees = Phaser.Math.Between(0, 359 - blockedWidth);
+        if (degrees >= blockedStart) {
+            degrees += blockedWidth;
+        }
+        const angle = Phaser.Math.DegToRad(degrees);
         return {
             x: radius * Math.cos(angle) + this.centerX,
             y: radius * Math.sin(angle) + this.centerY
