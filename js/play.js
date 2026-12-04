@@ -1,14 +1,11 @@
 const ROUND_DURATION_MS = 60000;
 const MAX_LIVES = 10;
-const SPAWN_DELAY_MS = 1600;
-const BULLET_SPEED = 500;
 const REFLECTED_SPEED_FACTOR = 2;
 const CIRCLE_RADIUS = 40;
 const SHIELD_ORBIT_RADIUS = 75;
 const SHIELD_SCALE = 0.8;
 const ENEMY_SCALE = 3.5;
-// Radians per 60 Hz frame (the Phaser 2 timing); scaled by elapsed time.
-const SHIELD_SPEED_PER_FRAME = 0.20;
+const SOUND_VOLUME = 0.3;
 const FRAME_MS_AT_60_HZ = 1000 / 60;
 const URGENT_SECONDS = 10;
 const TIMER_CHIP = { width: 156, height: 56, top: 24, iconRadius: 12 };
@@ -35,8 +32,14 @@ class Play extends Phaser.Scene {
         this.score = 0;
         this.lives = MAX_LIVES;
         this.targetEnemyCount = 1;
-        this.nextSpawnAt = this.time.now;
+        this.nextSpawnAtMs = this.time.now;
         this.hasEnded = false;
+
+        // Difficulty numbers live in one frozen set so a later change can
+        // vary them per level (see js/tuning.js).
+        this.difficulty = DEFAULT_DIFFICULTY;
+        this.lastShotReleasedAtMs = -Infinity;
+        this.windUpGraphics = this.add.graphics();
 
         this.roundTimer = this.time.delayedCall(ROUND_DURATION_MS, this.endGame, ['time'], this);
 
@@ -46,15 +49,15 @@ class Play extends Phaser.Scene {
 
         // Health ring around the core: one segment per life.
         this.healthRing = this.add.graphics();
-        this.add.graphics({ x: this.centerX, y: this.centerY })
-            .fillStyle(THEME.colors.core, 1)
-            .fillCircle(0, 0, CIRCLE_RADIUS);
+        this.core = this.add.graphics({ x: this.centerX, y: this.centerY });
+        this.drawCore(THEME.colors.core);
 
         this.scoreText = themeText(this, this.centerX, this.centerY, '0', 'heading', THEME.text.onCore).setOrigin(0.5);
         this.updateHealth();
 
         // Sound is optional: if it failed to load, the game still runs.
-        this.hitSound = this.cache.audio.exists('hit') ? this.sound.add('hit', { volume: 0.3 }) : null;
+        this.hitSound = this.cache.audio.exists('hit') ? this.sound.add('hit', { volume: SOUND_VOLUME }) : null;
+        this.missSound = this.cache.audio.exists('miss') ? this.sound.add('miss', { volume: SOUND_VOLUME }) : null;
 
         this.enemies = this.physics.add.group();
         this.redBullets = this.physics.add.group();
@@ -71,21 +74,29 @@ class Play extends Phaser.Scene {
     update(time, delta) {
         this.moveShield(delta);
         this.updateTimer();
+        this.updateEnemyFiring();
         this.reflectBulletsHittingShield(delta);
         this.checkMissedBullets();
         this.removeOffscreenBullets();
 
-        if (this.time.now > this.nextSpawnAt) {
+        if (this.time.now >= this.nextSpawnAtMs) {
             const elapsedMs = ROUND_DURATION_MS - this.roundTimer.getRemaining();
-            if (elapsedMs <= 20000) {
-                this.targetEnemyCount = 1;
-            } else if (elapsedMs <= 40000) {
-                this.targetEnemyCount = 2;
-            } else {
-                this.targetEnemyCount = 3;
-            }
+            this.targetEnemyCount = this.enemyCountForElapsedMs(elapsedMs);
             this.spawnWave();
+            this.nextSpawnAtMs = this.time.now + this.difficulty.enemyCooldownMs;
         }
+    }
+
+    // Enemy count target once the given round time has elapsed, from the
+    // tuning table rather than a chain of if statements.
+    enemyCountForElapsedMs(elapsedMs) {
+        let targetCount = 0;
+        this.difficulty.enemyCountByElapsedMs.forEach((stage) => {
+            if (elapsedMs >= stage.afterElapsedMs) {
+                targetCount = stage.count;
+            }
+        });
+        return targetCount;
     }
 
     // Lives are shown only by the health ring around the core.
@@ -136,6 +147,7 @@ class Play extends Phaser.Scene {
                 bullet.destroy();
                 this.lives--;
                 this.updateHealth();
+                this.playLifeLostFeedback();
                 if (this.lives <= 0) {
                     this.endGame('lives');
                 }
@@ -148,6 +160,8 @@ class Play extends Phaser.Scene {
         this.popScore();
         blueBullet.destroy();
         // Take the enemy out of play now (no more hits or shots), then animate.
+        // Leaving the group also cancels any wind-up: the firing update only
+        // walks the group, so a destroyed enemy can never release a bullet.
         this.enemies.remove(enemy);
         enemy.body.enable = false;
         this.playEnemyBurst(enemy);
@@ -188,28 +202,111 @@ class Play extends Phaser.Scene {
         }
     }
 
-    // Every spawn tick each surviving enemy fires again, then new enemies
-    // top up to the difficulty target. In-flight bullets and enemy positions
-    // are left alone across ticks.
+    // Tops up to the difficulty target. New enemies start as 'arriving' and
+    // never fire on the frame they appear; the firing scheduler below gives
+    // each enemy its own wind-up. In-flight bullets and enemy positions are
+    // left alone across spawn ticks.
     spawnWave() {
-        this.enemies.getChildren().forEach((enemy) => this.fireBullet(enemy));
-
         while (this.enemies.countActive(true) < this.targetEnemyCount) {
             const position = this.randomPointOnCircle(this.enemyRadius);
             const enemy = this.enemies.create(position.x, position.y, 'enemy');
             enemy.setScale(ENEMY_SCALE).setOrigin(0.5);
             enemy.rotation = Phaser.Math.Angle.Between(enemy.x, enemy.y, this.centerX, this.centerY);
-            this.fireBullet(enemy);
+            enemy.fireState = 'arriving';
         }
+    }
 
-        this.nextSpawnAt = this.time.now + SPAWN_DELAY_MS;
+    // Each enemy runs its own cycle: arriving, winding up, cooling down.
+    // The scheduler starts one wind-up at a time and keeps releases at least
+    // minShotGapMs apart, so enemies never fire in the same instant (GR-014).
+    updateEnemyFiring() {
+        this.advanceWindUps();
+        this.startNextWindUp();
+    }
+
+    advanceWindUps() {
+        this.windUpGraphics.clear();
+        this.enemies.getChildren().forEach((enemy) => {
+            if (enemy.fireState !== 'windingUp') return;
+            const elapsedWarningMs = this.time.now - enemy.windUpStartedAtMs;
+            const progress = Math.min(1, elapsedWarningMs / this.difficulty.warningMs);
+            this.drawWindUp(enemy, progress);
+            if (progress >= 1) {
+                this.releaseShot(enemy);
+            }
+        });
+    }
+
+    startNextWindUp() {
+        const hasWindingUpEnemy = this.enemies.getChildren().some((enemy) => enemy.fireState === 'windingUp');
+        if (hasWindingUpEnemy) return;
+        const isGapSatisfied = this.time.now - this.lastShotReleasedAtMs >= this.difficulty.minShotGapMs;
+        if (!isGapSatisfied) return;
+        const readyEnemy = this.enemies.getChildren().find((enemy) => this.canStartWindUp(enemy));
+        if (!readyEnemy) return;
+        readyEnemy.fireState = 'windingUp';
+        readyEnemy.windUpStartedAtMs = this.time.now;
+    }
+
+    canStartWindUp(enemy) {
+        if (enemy.fireState === 'arriving') return true;
+        return enemy.fireState === 'coolingDown' && this.time.now >= enemy.cooldownUntilMs;
+    }
+
+    releaseShot(enemy) {
+        enemy.setScale(ENEMY_SCALE);
+        enemy.fireState = 'coolingDown';
+        enemy.cooldownUntilMs = this.time.now + this.difficulty.enemyCooldownMs;
+        this.lastShotReleasedAtMs = this.time.now;
+        this.fireBullet(enemy);
+    }
+
+    // Telegraph by shape and motion, not colour alone (GR-012): the enemy
+    // swells while a thin hostile line grows from it toward the core over the
+    // warning time. Reduced motion shows the full line at once and no swell.
+    drawWindUp(enemy, progress) {
+        const isReducedMotion = prefersReducedMotion();
+        const drawnProgress = isReducedMotion ? 1 : progress;
+        if (!isReducedMotion) {
+            const swellScale = ENEMY_SCALE * (1 + (THEME.windUp.enemySwellScale - 1) * progress);
+            enemy.setScale(swellScale);
+        }
+        const angle = Phaser.Math.Angle.Between(enemy.x, enemy.y, this.centerX, this.centerY);
+        const distanceToCore = Math.hypot(this.centerX - enemy.x, this.centerY - enemy.y);
+        const lineLength = Math.max(0, distanceToCore - CIRCLE_RADIUS) * drawnProgress;
+        this.windUpGraphics.lineStyle(THEME.windUp.lineWidth, THEME.colors.hostile, 1);
+        this.windUpGraphics.lineBetween(enemy.x, enemy.y,
+            enemy.x + Math.cos(angle) * lineLength,
+            enemy.y + Math.sin(angle) * lineLength);
     }
 
     fireBullet(enemy) {
         const redBullet = this.redBullets.create(enemy.x, enemy.y, 'redBullet');
         redBullet.setOrigin(0.5);
         redBullet.rotation = Phaser.Math.Angle.Between(redBullet.x, redBullet.y, this.centerX, this.centerY);
-        this.physics.moveTo(redBullet, this.centerX, this.centerY, BULLET_SPEED);
+        this.physics.moveTo(redBullet, this.centerX, this.centerY, this.difficulty.bulletSpeed);
+    }
+
+    // A lost life must be unmistakable (GR-015): flash the core in the
+    // critical colour, shake the camera, and play a miss sound distinct from
+    // the reflect. Reduced motion drops the shake, keeps flash and sound.
+    playLifeLostFeedback() {
+        if (this.missSound) this.missSound.play();
+        this.flashCore();
+        if (!prefersReducedMotion()) {
+            this.cameras.main.shake(THEME.lifeLost.cameraShakeMs, THEME.lifeLost.cameraShakeIntensity);
+        }
+    }
+
+    flashCore() {
+        this.drawCore(THEME.colors.healthCritical);
+        this.time.delayedCall(THEME.lifeLost.coreFlashMs, () => this.drawCore(THEME.colors.core));
+    }
+
+    drawCore(color) {
+        this.core.clear();
+        this.core.fillStyle(color, 1);
+        this.core.fillCircle(0, 0, CIRCLE_RADIUS);
     }
 
     // Test each bullet's leading tip against the shield as drawn (rotated),
@@ -331,19 +428,31 @@ class Play extends Phaser.Scene {
         this.drawTimerIcon(ROUND_DURATION_MS - remainingMs, isUrgent ? THEME.colors.hostile : THEME.colors.core);
     }
 
-    // Keyboard arrows, or hold the left/right half of the screen.
+    // Arrow keys take precedence (GR-018); otherwise a pressed pointer aims
+    // the shield at that point (GR-016). Both turn at the same bounded speed
+    // (GR-017).
     moveShield(delta) {
+        const frameSeconds = (delta || FRAME_MS_AT_60_HZ) / 1000;
+        const maxTurnRadians = this.difficulty.shieldTurnRadiansPerSecond * frameSeconds;
         const pointer = this.input.activePointer;
-        const isPointerLeft = pointer.isDown && pointer.x < this.scale.width / 2;
-        const isPointerRight = pointer.isDown && pointer.x >= this.scale.width / 2;
-        const step = SHIELD_SPEED_PER_FRAME * ((delta || FRAME_MS_AT_60_HZ) / FRAME_MS_AT_60_HZ);
 
-        if (this.cursorKeys.left.isDown || isPointerLeft) {
-            this.shieldAngle -= step;
-        } else if (this.cursorKeys.right.isDown || isPointerRight) {
-            this.shieldAngle += step;
+        if (this.cursorKeys.left.isDown) {
+            this.shieldAngle -= maxTurnRadians;
+        } else if (this.cursorKeys.right.isDown) {
+            this.shieldAngle += maxTurnRadians;
+        } else if (pointer.isDown) {
+            const pointerAngle = Phaser.Math.Angle.Between(this.centerX, this.centerY, pointer.x, pointer.y);
+            this.turnToward(pointerAngle, maxTurnRadians);
         }
         this.placeShield();
+    }
+
+    // Turn toward targetAngle by the shortest way round, never by more than
+    // maxTurnRadians, and stop on arrival.
+    turnToward(targetAngle, maxTurnRadians) {
+        const angleDifference = Phaser.Math.Angle.Wrap(targetAngle - this.shieldAngle);
+        const clampedTurn = Math.max(-maxTurnRadians, Math.min(maxTurnRadians, angleDifference));
+        this.shieldAngle += clampedTurn;
     }
 
     placeShield() {

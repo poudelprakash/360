@@ -23,6 +23,9 @@ class Preload extends Phaser.Scene {
         });
 
         this.load.audio('hit', 'assets/audio/hit.wav');
+        // Optional until the asset is added (task 3.1 of rebalance-threat-fairness);
+        // a missing file only means no miss sound plays, like hit and music.
+        this.load.audio('miss', 'assets/audio/miss.wav');
         this.load.audio('music', 'assets/audio/music.mp3');
     }
 

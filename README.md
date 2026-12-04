@@ -6,10 +6,10 @@ Play the game [here](https://360.sharmaprakash.com.np/).
 **Note:** This game is a clone of [Reflektor](http://divideby5.com/games/reflektor).
 
 ### How to Play
-Use your left and right cursor keys to control the shield — or on touch
-screens, hold the left or right half of the game area. Reflect bullets to
-destroy the enemies that fire them; your best score is saved on this device.
-Enjoy!
+Use your left and right cursor keys to control the shield — or press and
+drag on the play field to turn the shield toward that point. Enemies show a
+wind-up before every shot. Reflect bullets to destroy the enemies that fire
+them; your best score is saved on this device. Enjoy!
 ### Third-party code
 `js/phaser.min.js` is the unmodified `dist/phaser-arcade-physics.min.js` from
 [Phaser 4.2.1](https://github.com/phaserjs/phaser/releases/tag/v4.2.1) (MIT),

@@ -43,8 +43,8 @@ class GameStart extends Phaser.Scene {
 
         // Footer: how to play, for the input this device has.
         const controlsHint = isTouch
-            ? 'Hold the left or right side to turn the shield'
-            : 'Enter to start  ·  ← → to turn the shield';
+            ? 'Press and drag toward where you want the shield'
+            : 'Enter to start  ·  ← → or press and drag to aim the shield';
         themeText(this, centerX, layout.footerY, controlsHint, 'caption', THEME.text.muted).setOrigin(0.5);
     }
 

@@ -21,7 +21,9 @@ export default [
                 fadeSceneIn: 'readonly',
                 prefersReducedMotion: 'readonly',
                 readBestScore: 'readonly',
-                saveBestScore: 'readonly'
+                saveBestScore: 'readonly',
+                DEFAULT_DIFFICULTY: 'readonly',
+                shotReachabilityMarginMs: 'readonly'
             }
         },
         rules: {

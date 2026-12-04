@@ -35,7 +35,12 @@ const THEME = {
     fontSizes: { caption: 18, body: 22, label: 24, hud: 30, heading: 34, title: 84, display: 112 },
     spacing: { extraSmall: 4, small: 8, medium: 16, large: 24, extraLarge: 40, huge: 56 },
     radii: { small: 8, medium: 16, pill: 999 },
-    motion: { fastMs: 150, normalMs: 220 }
+    motion: { fastMs: 150, normalMs: 220 },
+    // Enemy wind-up telegraph before a shot: the enemy swells to this multiple
+    // of its normal scale while a hostile-coloured aim line grows toward the core.
+    windUp: { enemySwellScale: 1.35, lineWidth: 3 },
+    // Lost-life feedback: core flash, camera shake. Sound is separate (assets/audio).
+    lifeLost: { coreFlashMs: 120, cameraShakeMs: 200, cameraShakeIntensity: 0.01 }
 };
 
 function prefersReducedMotion() {

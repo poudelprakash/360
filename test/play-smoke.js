@@ -80,7 +80,14 @@ global.Phaser = {
     Scene: SceneStub,
     TintModes: { FILL: 1 },
     Math: {
-        Angle: { Between: (fromX, fromY, toX, toY) => Math.atan2(toY - fromY, toX - fromX) },
+        Angle: {
+            Between: (fromX, fromY, toX, toY) => Math.atan2(toY - fromY, toX - fromX),
+            // Phaser 4 wraps an angle into [-PI, PI) (WrapValue against that range).
+            Wrap: (angle) => {
+                const fullTurn = Math.PI * 2;
+                return (((angle + Math.PI) % fullTurn) + fullTurn) % fullTurn - Math.PI;
+            }
+        },
         DegToRad: (degrees) => degrees * Math.PI / 180,
         Between: (minimum) => minimum
     }
@@ -88,10 +95,10 @@ global.Phaser = {
 
 // The browser scripts share one global scope; load them together, in page order.
 global.window = { devicePixelRatio: 1, matchMedia: () => ({ matches: false }) };
-const gameSources = ['theme.js', 'best-score.js', 'play.js']
+const gameSources = ['theme.js', 'best-score.js', 'tuning.js', 'play.js']
     .map((fileName) => fileSystem.readFileSync(path.join(__dirname, '..', 'js', fileName), 'utf8'))
     .join('\n');
-const { PlayScene, THEME_COLORS } = new Function(gameSources + '\nreturn { PlayScene: Play, THEME_COLORS: THEME.colors };')();
+const { PlayScene, THEME_COLORS, DEFAULT_DIFFICULTY, shotReachabilityMarginMs } = new Function(gameSources + '\nreturn { PlayScene: Play, THEME_COLORS: THEME.colors, DEFAULT_DIFFICULTY, shotReachabilityMarginMs };')();
 
 function makePlayScene() {
     const playScene = new PlayScene();
@@ -125,7 +132,7 @@ function makePlayScene() {
         }
     };
     playScene.sound = { add: () => ({ play() {} }) };
-    playScene.cameras = { main: { fadeIn() {} } };
+    playScene.cameras = { main: { fadeIn() {}, shakeCount: 0, shake() { this.shakeCount++; } } };
     // Tweens finish at once in tests, so onComplete cleanup still runs.
     playScene.tweens = { add(config) { if (config.onComplete) config.onComplete(); }, killTweensOf() {} };
     playScene.cache = { audio: { exists: () => true } };
@@ -139,7 +146,9 @@ function makePlayScene() {
     };
     playScene.input = {
         keyboard: { createCursorKeys: () => ({ left: { isDown: false }, right: { isDown: false } }) },
-        activePointer: { isDown: false, x: 0 }
+        // Phaser 4 reports the pointer in world/camera coordinates with x, y
+        // and isDown; the game only reads those three.
+        activePointer: { isDown: false, x: 0, y: 0 }
     };
     playScene.scene = { starts: [], start(sceneKey, data) { this.starts.push({ sceneKey, data }); } };
     playScene.create();
@@ -147,6 +156,39 @@ function makePlayScene() {
 }
 
 const frameMs = 1000 / 60;
+
+// ---- GR-013: the reachability check catches unblockable tuning
+// Scene geometry measured from a live scene: enemies spawn on a circle and
+// the shield's outer face sits at its orbit plus half its thickness.
+function sceneGeometry() {
+    const playScene = makePlayScene();
+    const orbitDistance = Math.hypot(playScene.shield.x - playScene.centerX, playScene.shield.y - playScene.centerY);
+    return {
+        enemySpawnRadius: playScene.enemyRadius,
+        shieldOuterFaceRadius: orbitDistance + playScene.shield.displayHeight / 2
+    };
+}
+{
+    // Measured from master (e513f24): 500 px/s bullets with no wind-up at all.
+    const preRebalanceDifficulty = Object.freeze({
+        bulletSpeed: 500,
+        warningMs: 0,
+        minShotGapMs: 0,
+        enemyCooldownMs: 1600,
+        shieldTurnRadiansPerSecond: 12,
+        reactionAllowanceMs: 300
+    });
+    const geometry = sceneGeometry();
+    const oldMargin = shotReachabilityMarginMs(preRebalanceDifficulty, geometry);
+    check('GR-013 margin is negative for the pre-rebalance values (500 px/s, no warning)', oldMargin < 0, oldMargin);
+
+    const shippedMargins = [DEFAULT_DIFFICULTY].map((difficulty) => ({
+        name: 'DEFAULT_DIFFICULTY',
+        margin: shotReachabilityMarginMs(difficulty, geometry)
+    }));
+    const breakingSets = shippedMargins.filter((entry) => entry.margin < 0);
+    check('GR-013 margin is non-negative for every shipped tuning set', breakingSets.length === 0, breakingSets);
+}
 
 // ---- GR-002: timer shows minutes:seconds
 {
@@ -178,14 +220,114 @@ const frameMs = 1000 / 60;
     playScene.spawnWave();
     check('GR-003 first wave spawns 1 enemy', playScene.enemies.countActive() === 1, playScene.enemies.countActive());
     const firstEnemy = playScene.enemies.getChildren()[0];
-    const firstBullet = playScene.redBullets.getChildren()[0];
-    playScene.time.advance(1700);
+    const strayBullet = playScene.redBullets.create(0, 0, 'redBullet');
+    playScene.time.advance(1900);
     playScene.spawnWave();
-    check('GR-003 bullet survives spawn tick', playScene.redBullets.getChildren().includes(firstBullet));
-    check('GR-003 enemy not repositioned', playScene.enemies.getChildren()[0] === firstEnemy && firstEnemy.x === firstEnemy.x);
+    check('GR-003 bullet survives spawn tick', playScene.redBullets.getChildren().includes(strayBullet));
+    check('GR-003 enemy not repositioned', playScene.enemies.getChildren()[0] === firstEnemy);
     playScene.time.advance(30000);
     playScene.update(playScene.time.now, frameMs);
     check('GR-003 spawns up to target of 2 at 30s', playScene.enemies.countActive() === 2, playScene.enemies.countActive());
+}
+
+// ---- GR-012: every shot is telegraphed by a full wind-up
+{
+    const playScene = makePlayScene();
+    const warningMs = playScene.difficulty.warningMs;
+    playScene.spawnWave();
+    const enemy = playScene.enemies.getChildren()[0];
+    check('GR-012 no bullet on the spawn frame', playScene.redBullets.countActive() === 0, playScene.redBullets.countActive());
+
+    // The wind-up starts on the next update, so the bullet must not exist
+    // until a full warning time after that.
+    playScene.update(0, frameMs);
+    check('GR-012 enemy winds up instead of firing', enemy.fireState === 'windingUp' && playScene.redBullets.countActive() === 0);
+    playScene.time.advance(warningMs - 100);
+    playScene.update(playScene.time.now, frameMs);
+    check('GR-012 no bullet before the warning time has elapsed', playScene.redBullets.countActive() === 0, playScene.redBullets.countActive());
+    playScene.time.advance(150);
+    playScene.update(playScene.time.now, frameMs);
+    check('GR-012 bullet released after the full warning time', playScene.redBullets.countActive() === 1);
+
+    // A surviving enemy shows the same wind-up before firing again.
+    const cooldownMs = playScene.difficulty.enemyCooldownMs;
+    playScene.time.advance(cooldownMs);
+    playScene.update(playScene.time.now, frameMs);
+    check('GR-012 surviving enemy winds up again, no instant shot',
+        enemy.fireState === 'windingUp' && playScene.redBullets.countActive() === 1);
+    playScene.time.advance(warningMs);
+    playScene.update(playScene.time.now, frameMs);
+    check('GR-012 second shot after a full second wind-up', playScene.redBullets.countActive() === 2);
+}
+
+// ---- GR-012: an enemy destroyed while winding up releases nothing
+{
+    const playScene = makePlayScene();
+    playScene.spawnWave();
+    playScene.update(0, frameMs);
+    const enemy = playScene.enemies.getChildren()[0];
+    check('enemy is winding up', enemy.fireState === 'windingUp');
+    playScene.destroyEnemy(playScene.blueBullets.create(0, 0, 'blueBullet'), enemy);
+    // Advance past the wind-up the enemy never finished; a replacement may
+    // spawn, but the destroyed enemy must have released nothing.
+    playScene.time.advance(playScene.difficulty.warningMs + 100);
+    playScene.update(playScene.time.now, frameMs);
+    check('GR-012 destroyed enemy releases no bullet', playScene.redBullets.countActive() === 0);
+    check('GR-012 destroyed enemy is gone from the wind-up', !playScene.enemies.getChildren().includes(enemy));
+}
+
+// ---- GR-014: enemies alive together fire one at a time, gap enforced
+{
+    const playScene = makePlayScene();
+    const minimumGapMs = playScene.difficulty.minShotGapMs;
+    playScene.targetEnemyCount = 3;
+    playScene.spawnWave();
+    check('three enemies alive', playScene.enemies.countActive() === 3, playScene.enemies.countActive());
+
+    const releaseTimesMs = [];
+    let previousBulletCount = 0;
+    for (let stepIndex = 0; stepIndex < 400; stepIndex++) {
+        playScene.time.advance(50);
+        playScene.update(playScene.time.now, frameMs);
+        const bulletCount = playScene.redBullets.countActive();
+        if (bulletCount > previousBulletCount) releaseTimesMs.push(playScene.time.now);
+        previousBulletCount = bulletCount;
+    }
+    check('GR-014 several release cycles recorded', releaseTimesMs.length >= 4, releaseTimesMs.length);
+    const tooClosePairs = releaseTimesMs
+        .slice(1)
+        .filter((releaseTime, releaseIndex) => releaseTime - releaseTimesMs[releaseIndex] < minimumGapMs);
+    check('GR-014 every pair of releases is at least the minimum gap apart', tooClosePairs.length === 0, {
+        releaseTimesMs,
+        minimumGapMs
+    });
+}
+
+// ---- GR-015: a lost life is marked with sound and shake, once per bullet
+{
+    const playScene = makePlayScene();
+    let missSoundPlays = 0;
+    playScene.missSound = { play() { missSoundPlays++; } };
+    playScene.redBullets.create(400 + 30, 300, 'redBullet');
+    playScene.redBullets.create(400 + 31, 300, 'redBullet');
+    playScene.checkMissedBullets();
+    check('GR-015 miss sound plays once per bullet that reaches the core', missSoundPlays === 2, missSoundPlays);
+    check('GR-015 camera shakes once per lost life', playScene.cameras.main.shakeCount === 2, playScene.cameras.main.shakeCount);
+    check('GR-015 health ring loses one segment per bullet', playScene.lives === 8, playScene.lives);
+}
+
+// ---- GR-015: reduced motion keeps the loss visible, drops the shake
+{
+    const originalMatchMedia = global.window.matchMedia;
+    global.window.matchMedia = () => ({ matches: true });
+    const playScene = makePlayScene();
+    let missSoundPlays = 0;
+    playScene.missSound = { play() { missSoundPlays++; } };
+    playScene.redBullets.create(400 + 30, 300, 'redBullet');
+    playScene.checkMissedBullets();
+    global.window.matchMedia = originalMatchMedia;
+    check('GR-015 reduced motion still shows and hears the loss without a shake',
+        playScene.lives === 9 && missSoundPlays === 1 && playScene.cameras.main.shakeCount === 0);
 }
 
 // ---- GR-001: loss condition
@@ -215,20 +357,81 @@ const frameMs = 1000 / 60;
     check('GR-004 bullet velocity points at center', Math.abs(velocity.x) < 1e-9 && velocity.y > 0, velocity);
 }
 
-// ---- GR-006: steering, independent of refresh rate
+// ---- GR-016/GR-017: pointer aim turns the shortest way at a bounded speed
 {
     const playScene = makePlayScene();
-    playScene.input.activePointer = { isDown: true, x: 100 }; // left half
+    const targetAngle = -Math.PI / 2; // a quarter turn anticlockwise of the shield at 0
+    playScene.input.activePointer = { isDown: true, x: 400, y: 300 - 200 };
     playScene.moveShield(frameMs);
-    check('GR-006 pointer left rotates CCW', playScene.shieldAngle < 0);
-    playScene.input.activePointer = { isDown: true, x: 700 }; // right half
+    check('GR-017 a quarter turn anticlockwise turns anticlockwise, not three quarters clockwise',
+        playScene.shieldAngle < 0 && playScene.shieldAngle > -Math.PI / 2, playScene.shieldAngle);
+
+    for (let frame = 0; frame < 600; frame++) playScene.moveShield(frameMs);
+    check('GR-016 shield converges on the pressed point and stops there',
+        Math.abs(playScene.shieldAngle - targetAngle) < 1e-9, playScene.shieldAngle);
+    const arrivedAngle = playScene.shieldAngle;
     playScene.moveShield(frameMs);
+    check('GR-016 shield stays put once it has arrived', playScene.shieldAngle === arrivedAngle);
+
+    // Drag around the core: the shield keeps turning toward the new direction.
+    playScene.input.activePointer = { isDown: true, x: 400 + 200, y: 300 };
     playScene.moveShield(frameMs);
-    check('GR-006 pointer right rotates CW', playScene.shieldAngle > 0);
-    playScene.input.activePointer = { isDown: false, x: 0 };
-    const restingAngle = playScene.shieldAngle;
+    check('GR-016 dragged pointer keeps the shield turning', playScene.shieldAngle > arrivedAngle, playScene.shieldAngle);
+
+    // Release: the shield stays where it is.
+    playScene.input.activePointer = { isDown: false, x: 0, y: 0 };
+    const releasedAngle = playScene.shieldAngle;
     playScene.moveShield(frameMs);
-    check('GR-006 no input holds rotation', playScene.shieldAngle === restingAngle);
+    check('GR-016 released pointer leaves the shield where it is', playScene.shieldAngle === releasedAngle);
+}
+
+{
+    // A pointer jump of half a turn must not snap the shield.
+    const playScene = makePlayScene();
+    const turnSpeed = playScene.difficulty.shieldTurnRadiansPerSecond;
+    playScene.input.activePointer = { isDown: true, x: 400 - 200, y: 300 }; // opposite side
+    playScene.moveShield(frameMs);
+    check('GR-017 pointer jumping half a turn moves one bounded step, not a jump',
+        Math.abs(Math.abs(playScene.shieldAngle) - turnSpeed * (frameMs / 1000)) < 1e-9, playScene.shieldAngle);
+}
+
+{
+    // Pointer and keyboard share the same maximum turn speed.
+    const pointerScene = makePlayScene();
+    const keyScene = makePlayScene();
+    const turnSpeed = pointerScene.difficulty.shieldTurnRadiansPerSecond;
+    // Target a whole half turn away, far enough that neither input arrives
+    // and stops within the ten frames.
+    pointerScene.input.activePointer = { isDown: true, x: 400 - 200, y: 300 };
+    keyScene.cursorKeys.left.isDown = true;
+    for (let frame = 0; frame < 10; frame++) {
+        pointerScene.moveShield(frameMs);
+        keyScene.moveShield(frameMs);
+    }
+    const pointerTurn = Math.abs(pointerScene.shieldAngle);
+    const keyTurn = Math.abs(keyScene.shieldAngle);
+    check('GR-017 pointer turn per second matches the configured speed', Math.abs(pointerTurn - keyTurn) < 1e-9, [pointerTurn, keyTurn]);
+    check('GR-017 configured speed is honoured per second', Math.abs(keyTurn - turnSpeed * (10 * frameMs / 1000)) < 1e-9, keyTurn);
+}
+
+// ---- GR-018: keyboard steering unchanged, and it wins over a pressed pointer
+{
+    const playScene = makePlayScene();
+    playScene.cursorKeys.left.isDown = true;
+    playScene.moveShield(frameMs);
+    check('GR-018 left arrow turns anticlockwise', playScene.shieldAngle < 0);
+    playScene.cursorKeys.left.isDown = false;
+    playScene.cursorKeys.right.isDown = true;
+    const angleBeforeRightArrow = playScene.shieldAngle;
+    playScene.moveShield(frameMs);
+    check('GR-018 right arrow turns clockwise', playScene.shieldAngle > angleBeforeRightArrow);
+
+    // Pointer pressed on the clockwise side, arrow key held anticlockwise.
+    playScene.cursorKeys.left.isDown = true;
+    playScene.input.activePointer = { isDown: true, x: 400 + 200, y: 300 };
+    const beforePrecedence = playScene.shieldAngle;
+    playScene.moveShield(frameMs);
+    check('GR-018 arrow key takes precedence over a pressed pointer', playScene.shieldAngle < beforePrecedence);
 
     const at60Hz = makePlayScene();
     const at120Hz = makePlayScene();
@@ -272,15 +475,16 @@ const frameMs = 1000 / 60;
     check('new enemy spawns after a kill', playScene.enemies.countActive() === 1, playScene.enemies.countActive());
 }
 
-// ---- Regression: surviving enemies keep firing every spawn tick
+// ---- Regression: a surviving enemy keeps firing through its own cycle
 {
     const playScene = makePlayScene();
     playScene.spawnWave();
-    const firstVolleyCount = playScene.redBullets.countActive();
-    playScene.time.advance(1700);
-    playScene.spawnWave();
-    check('surviving enemy fires again on next tick',
-        playScene.enemies.countActive() === 1 && playScene.redBullets.countActive() === firstVolleyCount + 1,
+    for (let stepIndex = 0; stepIndex < 100; stepIndex++) {
+        playScene.time.advance(50);
+        playScene.update(playScene.time.now, frameMs);
+    }
+    check('surviving enemy keeps firing over several seconds',
+        playScene.enemies.countActive() === 1 && playScene.redBullets.countActive() >= 2,
         playScene.redBullets.countActive());
 }
 
