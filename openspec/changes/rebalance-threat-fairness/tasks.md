@@ -17,7 +17,7 @@
 
 ## 3. Hit feedback (GR-015)
 
-- [ ] 3.1 Add a miss sound asset with a compatible licence and record its source in `README.md`
+- [x] 3.1 Add a miss sound asset with a compatible licence and record its source in `README.md` (synthesised original; ⚠️ not yet listened to in the game)
 - [x] 3.2 Flash the core and shake the camera on a lost life; no shake under reduced motion
 - [x] 3.3 Test: losing a life triggers the feedback once per bullet
 
@@ -35,3 +35,13 @@
 - [ ] 5.2 Play in a browser with keyboard, mouse and a real touch device; note in this file which were actually tried
 - [ ] 5.3 Play-test the proposed starting values in design.md D3 and record the values finally chosen
 - [ ] 5.4 After `fix-gameplay-defects` is archived, add the REMOVED delta for GR-006 (design.md, Migration Plan)
+
+## 6. Fixes from review of 8194ea0 (2026-12-04)
+
+- [ ] 6.1 Scheduler picks the enemy that has been ready longest, not the first in spawn order (design.md D1b). Regression test first: with four enemies over 30 simulated seconds every enemy fires, and their shot counts differ by at most one
+- [ ] 6.2 Let wind-ups overlap: reserve release times at least `minShotGapMs` apart instead of allowing one wind-up at a time (design.md D1b). Tests: with three ready enemies two are winding up at the same moment; consecutive releases are `minShotGapMs` apart, not `minShotGapMs + warningMs`; every shot still gets its full warning time; a destroyed enemy's reserved release is dropped and releases nothing
+- [ ] 6.3 Tighten the GR-014 test so it would fail on the old one-at-a-time behaviour: assert the shot rate with three enemies is above one per second as well as the minimum gap
+- [ ] 6.4 Give the spawn tick its own `spawnDelayMs` in the tuning set; stop reusing `enemyCooldownMs` for it
+- [ ] 6.5 Reachability check measures flight from the bullet's leading tip at release, not the enemy's centre; take the tip offset from the scene, do not hard-code it
+- [ ] 6.6 Pointer pressed within the core's radius leaves the shield where it is (the direction is undefined there). Test first
+- [ ] 6.7 `npm run check` passes; update the "optional until the asset is added" comment in `js/preload.js` now that `miss.wav` exists

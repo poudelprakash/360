@@ -34,6 +34,27 @@ enforces the gap between shots. *Alternative considered:* keep the global tick
 and add a delay per enemy. Rejected: stagger and "no shot on arrival" then
 become special cases bolted onto a tick that assumes everyone fires together.
 
+### D1b. Wind-ups may overlap; only releases are spaced
+Added after review on 2026-12-04. The first build let one enemy wind up at a
+time. Measured in the smoke harness, that fixes releases at
+`minShotGapMs + warningMs` (1,050 ms) apart whatever the enemy count: 0.42
+shots per second with one enemy, 0.83 with two, 0.95 with three. A third or
+fourth enemy then adds almost no pressure, and `add-level-progression` relies
+on enemy count for its curve.
+
+The scheduler therefore reserves release times, not wind-ups. An enemy that is
+ready may start winding up when its release (now plus `warningMs`) falls at
+least `minShotGapMs` after the latest release already reserved. Several
+enemies can be winding up at once; GR-014 is unchanged and still holds.
+
+When more than one enemy is ready, the one that has been ready longest goes
+first. The first build picked by spawn order, which starved a fourth enemy
+completely (10 / 9 / 9 / 0 shots over 30 simulated seconds).
+
+GR-013 is a per-shot rule. It does not promise that two shots 450 ms apart
+from opposite sides are both reachable; that pressure is intended at high
+enemy counts and is tuned through `minShotGapMs` per level.
+
 ### D2. The wind-up is drawn on the enemy and along its line of fire
 The enemy grows and a thin line in the hostile colour extends from it toward
 the core over the warning time. Shape and motion carry the signal, so it does
