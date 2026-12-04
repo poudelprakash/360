@@ -71,7 +71,9 @@ does not pause the game.
 - [Prompt text is too small or low-contrast on phones] → Use theme sizes and
   check contrast in the finish gate (task 4.2).
 
-## Open Questions
+## Resolved Questions
 
-- Should step 4 (showing a miss) stay, or should the first lost life in level
-  1 carry that lesson instead? It adds a few seconds to the tutorial.
+Decided by the owner on 2026-12-04:
+
+- The tutorial is complete: all four steps in D2 stay, including the scripted
+  miss in step 4. No lesson is left for level 1 to teach by losing.

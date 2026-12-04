@@ -104,10 +104,9 @@ enemy count or shot gap moves instead.
 3. Rollback: revert. The new storage key is ignored by the old code and
    `360-best` was never modified.
 
-## Open Questions
+## Resolved Questions
 
-- How many levels in the first release: the ten above, or fewer and better
-  tuned?
-- Should a lost level cost nothing (retry freely), as designed here? This is
-  the kind choice for onboarding; it is also the one hit mobile games
-  deliberately do differently.
+Decided by the owner on 2026-12-04:
+
+- The first release ships all ten levels in the D2 table as drafted.
+- A lost level can be retried at once with no cost.

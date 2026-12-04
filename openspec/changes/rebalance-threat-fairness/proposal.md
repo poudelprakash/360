@@ -58,4 +58,5 @@ that change's GR-006. See design.md, Migration Plan, for the sequencing.
   (controls hint text), `js/theme.js` (wind-up and hit-feedback tokens), a new
   tuning module, `test/play-smoke.js`, `README.md` (controls).
 - Scores will rise and stop being comparable with bests stored under the
-  current rules. See design.md, Open Questions.
+  current rules. The stored best is kept anyway (design.md,
+  Resolved Questions).

@@ -82,7 +82,7 @@ shake and keeps the flash and sound. ❌ No such sound asset exists yet; only
 - [Game becomes too easy at the current enemy counts] → Expected for a first
   round; `add-level-progression` supplies the ramp. Until then the 1/2/3
   schedule stays.
-- [Stored best scores stop being comparable] → See Open Questions.
+- [Stored best scores stop being comparable] → Accepted; see Resolved Questions.
 - [Pointer aim under a finger hides the shield on small screens] → The aim
   point may be anywhere along the ray from the core, so players can press
   further out. Check on a real phone before sign-off.
@@ -99,9 +99,11 @@ shake and keeps the flash and sound. ❌ No such sound asset exists yet; only
    once step 1 has happened; it cannot be validated before then.
 3. Rollback is a plain revert: no stored data changes shape.
 
-## Open Questions
+## Resolved Questions
 
-- Best score after rebalancing: keep the stored value, or start a fresh best
-  under a new storage key? Affects only `js/best-score.js`.
-- On desktop, should the shield also follow the mouse without a button held?
-  GR-016 requires only press-and-drag.
+Decided by the owner on 2026-12-04:
+
+- Best score after rebalancing: the stored value and its `360-best` key are
+  kept as they are.
+- Mouse: the shield follows the pointer only while a button is pressed, as
+  GR-016 requires. No hover-follow is added.
