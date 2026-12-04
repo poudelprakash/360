@@ -23,8 +23,9 @@ const THEME = {
         accent: '#f6b93b'
     },
     fontFamily: 'roboto_slabregular',
-    fontSizes: { caption: 16, body: 20, heading: 32, score: 44, display: 112 },
-    spacing: { extraSmall: 4, small: 8, medium: 16, large: 24, extraLarge: 40 },
+    // The game scales to fit the window, so sizes are on the large side.
+    fontSizes: { caption: 18, body: 22, label: 24, heading: 34, title: 84, display: 112 },
+    spacing: { extraSmall: 4, small: 8, medium: 16, large: 24, extraLarge: 40, huge: 56 },
     radii: { small: 8, medium: 16, pill: 999 },
     motion: { fastMs: 150, normalMs: 220 }
 };
@@ -54,10 +55,10 @@ function fadeSceneIn(scene) {
 // A pill button. Works with mouse, touch and the given keyboard keys.
 // Hover and press change colour and scale instantly (no hover animation).
 function createButton(scene, centerX, centerY, label, onPress, keyNames) {
-    const height = 56;
+    const height = 60;
     const horizontalPadding = THEME.spacing.extraLarge;
-    const labelText = themeText(scene, 0, 0, label, 'body', THEME.text.onAccent).setOrigin(0.5);
-    const width = Math.max(200, labelText.width + horizontalPadding * 2);
+    const labelText = themeText(scene, 0, 0, label, 'label', THEME.text.onAccent).setOrigin(0.5);
+    const width = Math.max(220, labelText.width + horizontalPadding * 2);
 
     const background = scene.add.graphics();
     const drawBackground = (fillColor) => {

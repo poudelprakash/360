@@ -1,3 +1,14 @@
+// Start screen layout (800x600), top to bottom: title block, action block,
+// footer. Each block's gaps come from THEME.spacing.
+const START_LAYOUT = {
+    motifCenterY: 168,
+    motifRadius: 112,
+    taglineY: 336,
+    buttonY: 424,
+    bestY: 488,
+    footerY: 548
+};
+
 class GameStart extends Phaser.Scene {
     constructor() {
         super('GameStart');
@@ -13,34 +24,37 @@ class GameStart extends Phaser.Scene {
         }
 
         const centerX = this.scale.width / 2;
+        const layout = START_LAYOUT;
         const bestScore = readBestScore();
+        const isTouch = this.sys.game.device.input.touch;
 
-        this.drawOrbitMotif(centerX, 190);
-        themeText(this, centerX, 190, '360', 'display').setOrigin(0.5);
-        themeText(this, centerX, 324, 'Reflect every shot. Survive 60 seconds.', 'body', THEME.text.muted).setOrigin(0.5);
-
-        createButton(this, centerX, 404, 'Play', () => this.scene.start('Play'), ['ENTER', 'SPACE']);
-
-        if (!this.sys.game.device.input.touch) {
-            themeText(this, centerX, 470, 'Press Enter to start', 'caption', THEME.text.muted).setOrigin(0.5);
-        }
-        themeText(this, centerX, 540, '← → to turn the shield  ·  on touch, hold either side', 'caption', THEME.text.muted)
+        // Title block
+        this.drawOrbitMotif(centerX, layout.motifCenterY, layout.motifRadius);
+        themeText(this, centerX, layout.motifCenterY, '360', 'title').setOrigin(0.5);
+        themeText(this, centerX, layout.taglineY, 'Reflect every shot. Survive 60 seconds.', 'body', THEME.text.muted)
             .setOrigin(0.5);
 
+        // Action block
+        createButton(this, centerX, layout.buttonY, 'Play', () => this.scene.start('Play'), ['ENTER', 'SPACE']);
         if (bestScore > 0) {
-            themeText(this, centerX, 572, 'Best ' + bestScore, 'caption', THEME.text.accent).setOrigin(0.5);
+            themeText(this, centerX, layout.bestY, 'Best  ' + bestScore, 'body', THEME.text.accent).setOrigin(0.5);
         }
+
+        // Footer: how to play, for the input this device has.
+        const controlsHint = isTouch
+            ? 'Hold the left or right side to turn the shield'
+            : 'Enter to start  ·  ← → to turn the shield';
+        themeText(this, centerX, layout.footerY, controlsHint, 'caption', THEME.text.muted).setOrigin(0.5);
     }
 
-    // A ring with a shield arc behind the title: the game in one glance.
-    drawOrbitMotif(centerX, centerY) {
-        const ringRadius = 96;
+    // A ring with a shield arc around the title: the game in one glance.
+    drawOrbitMotif(centerX, centerY, ringRadius) {
         const motif = this.add.graphics();
         motif.lineStyle(4, THEME.colors.track, 1);
         motif.strokeCircle(centerX, centerY, ringRadius);
         motif.lineStyle(8, THEME.colors.accent, 1);
         motif.beginPath();
-        motif.arc(centerX, centerY, ringRadius, Phaser.Math.DegToRad(-60), Phaser.Math.DegToRad(-20));
+        motif.arc(centerX, centerY, ringRadius, Phaser.Math.DegToRad(-62), Phaser.Math.DegToRad(-24));
         motif.strokePath();
     }
 }

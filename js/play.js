@@ -33,9 +33,9 @@ class Play extends Phaser.Scene {
         this.roundTimer = this.time.delayedCall(ROUND_DURATION_MS, this.endGame, ['time'], this);
 
         fadeSceneIn(this);
-        const edge = THEME.spacing.large;
+        const edge = THEME.spacing.extraLarge;
 
-        this.timerText = themeText(this, edge, edge, '01:00', 'heading').setOrigin(0, 0);
+        this.timerText = themeText(this, edge, edge - 8, '01:00', 'heading').setOrigin(0, 0);
         themeText(this, edge, edge + 40, 'TIME', 'caption', THEME.text.muted).setOrigin(0, 0);
 
         this.livesPips = this.add.graphics();
@@ -87,10 +87,10 @@ class Play extends Phaser.Scene {
     // Lives as pips (filled = left, outlined = lost) plus a text label, so
     // the count never depends on colour alone.
     updateLivesText() {
-        const edge = THEME.spacing.large;
+        const edge = THEME.spacing.extraLarge;
         const pipStep = LIFE_PIP_RADIUS * 2 + LIFE_PIP_GAP;
         const firstPipX = this.scale.width - edge - LIFE_PIP_RADIUS - (MAX_LIVES - 1) * pipStep;
-        const pipY = edge + 16;
+        const pipY = edge + 12;
 
         this.livesPips.clear();
         for (let lifeIndex = 0; lifeIndex < MAX_LIVES; lifeIndex++) {
