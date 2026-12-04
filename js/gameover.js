@@ -3,8 +3,9 @@ var gameOver = function (game) {
 };
 
 gameOver.prototype = {
-    init: function (score) {
+    init: function (score, best) {
         this.score = score;
+        this.best = (typeof best === 'number') ? best : score;
     },
 
     create: function () {
@@ -26,6 +27,14 @@ gameOver.prototype = {
         });
         finalScoreText.anchor.setTo(0.5);
         finalScoreText.align = 'center';
+
+        var bestScoreText = this.add.text(this.world.centerX, this.world.centerY + 60,
+            'Best: ' + this.best, {
+            font: '24px roboto_slabregular',
+            fill: '#fff'
+        });
+        bestScoreText.anchor.setTo(0.5);
+        bestScoreText.align = 'center';
 
         var playAgainText = this.add.text(this.world.centerX, this.world.centerY + 100, 'Play Again?', {
             font: '40px roboto_slabregular',

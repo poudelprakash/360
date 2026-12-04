@@ -17,7 +17,10 @@
     <script type="text/javascript" src="js/play.js"></script>
     <script type="text/javascript" src="js/gameover.js"></script>
     <script type="text/javascript">
-        (function () {
+        // Phaser 2 measures and caches each font's height the first time it
+        // draws text. Start only once the web font is loaded, otherwise the
+        // fallback font is measured and every label is drawn too low.
+        function startGame() {
             var game = new Phaser.Game(800, 600, Phaser.CANVAS, 'game');
 
             game.state.add('Boot', boot);
@@ -27,7 +30,12 @@
             game.state.add('GameOver', gameOver);
 
             game.state.start('Boot');
-        })();
+        }
+
+        var fontLoadTimeoutMs = 3000;
+        var fontLoaded = document.fonts.load('32px roboto_slabregular');
+        var fontTimeout = new Promise(function (resolve) { setTimeout(resolve, fontLoadTimeoutMs); });
+        Promise.race([fontLoaded, fontTimeout]).then(startGame, startGame);
     </script>
 </head>
 <body>
