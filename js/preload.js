@@ -1,35 +1,56 @@
-var preload = function (game) {
+class Preload extends Phaser.Scene {
+    constructor() {
+        super('Preload');
+    }
 
-};
+    preload() {
+        const centerX = this.scale.width / 2;
+        const centerY = this.scale.height / 2;
+        const barWidth = 240;
+        const barHeight = 8;
 
-preload.prototype = {
-    preload: function () {
-        var loadingText = this.add.text(this.world.centerX, this.world.centerY - 30, 'Loading', {
-            font: '28px roboto_slabregular',
-            fill: '#fff'
+        themeText(this, centerX, centerY - THEME.spacing.large, 'Loading', 'caption', THEME.text.muted).setOrigin(0.5);
+
+        const track = this.add.graphics();
+        track.fillStyle(THEME.colors.track, 1);
+        track.fillRoundedRect(centerX - barWidth / 2, centerY, barWidth, barHeight, barHeight / 2);
+
+        const fill = this.add.graphics();
+        this.load.on('progress', (progress) => {
+            fill.clear();
+            fill.fillStyle(THEME.colors.accent, 1);
+            fill.fillRoundedRect(centerX - barWidth / 2, centerY, Math.max(barHeight, barWidth * progress), barHeight, barHeight / 2);
         });
-        loadingText.anchor.setTo(0.5);
-
-        this.loading = this.add.sprite(this.world.centerX, this.world.centerY, 'loading');
-        this.loading.anchor.setTo(0.5);
-        this.load.setPreloadSprite(this.loading);
-
-        this.load.image('shield', 'assets/images/reflector.png');
-        this.load.image('redBullet', 'assets/images/red-bullet.png');
-        this.load.image('blueBullet', 'assets/images/blue-bullet.png')
-        this.load.image('enemy', 'assets/images/enemy.png');
 
         this.load.audio('hit', 'assets/audio/hit.wav');
         this.load.audio('music', 'assets/audio/music.mp3');
-    },
+    }
 
-    create: function () {
-        this.loading.cropEnabled = false;
-    },
+    create() {
+        this.createFlatTextures();
+        this.scene.start('GameStart');
+    }
 
-    update: function () {
-        if (this.cache.isSoundDecoded('music')) {
-            this.state.start('GameStart');
-        }
+    // Flat sprites drawn in code, at the sizes of the original images so the
+    // gameplay hit tests are unchanged.
+    createFlatTextures() {
+        const painter = this.make.graphics({ x: 0, y: 0 }, false);
+        const paintCapsule = (key, width, height, color) => {
+            painter.clear();
+            painter.fillStyle(color, 1);
+            painter.fillRoundedRect(0, 0, width, height, height / 2);
+            painter.generateTexture(key, width, height);
+        };
+
+        paintCapsule('shield', 64, 16, THEME.colors.accent);
+        paintCapsule('redBullet', 48, 10, THEME.colors.hostile);
+        paintCapsule('blueBullet', 48, 10, THEME.colors.reflected);
+
+        painter.clear();
+        painter.fillStyle(THEME.colors.hostile, 1);
+        painter.fillRoundedRect(0, 0, 12, 12, 3);
+        painter.generateTexture('enemy', 12, 12);
+
+        painter.destroy();
     }
 }
