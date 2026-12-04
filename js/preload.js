@@ -6,32 +6,51 @@ class Preload extends Phaser.Scene {
     preload() {
         const centerX = this.scale.width / 2;
         const centerY = this.scale.height / 2;
+        const barWidth = 240;
+        const barHeight = 8;
 
-        this.add.text(centerX, centerY - 30, 'Loading', {
-            fontFamily: 'roboto_slabregular',
-            fontSize: '28px',
-            color: '#fff'
-        }).setOrigin(0.5);
+        themeText(this, centerX, centerY - THEME.spacing.large, 'Loading', 'caption', THEME.text.muted).setOrigin(0.5);
 
-        // Reveal the loading bar left to right as files arrive (the Phaser 2
-        // version did this with setPreloadSprite).
-        const loading = this.add.image(centerX, centerY, 'loading').setOrigin(0.5);
-        loading.setCrop(0, 0, 0, loading.height);
-        this.load.on('progress', (value) => {
-            loading.setCrop(0, 0, loading.width * value, loading.height);
+        const track = this.add.graphics();
+        track.fillStyle(THEME.colors.track, 1);
+        track.fillRoundedRect(centerX - barWidth / 2, centerY, barWidth, barHeight, barHeight / 2);
+
+        const fill = this.add.graphics();
+        this.load.on('progress', (progress) => {
+            fill.clear();
+            fill.fillStyle(THEME.colors.accent, 1);
+            fill.fillRoundedRect(centerX - barWidth / 2, centerY, Math.max(barHeight, barWidth * progress), barHeight, barHeight / 2);
         });
-
-        this.load.image('shield', 'assets/images/reflector.png');
-        this.load.image('redBullet', 'assets/images/red-bullet.png');
-        this.load.image('blueBullet', 'assets/images/blue-bullet.png');
-        this.load.image('enemy', 'assets/images/enemy.png');
 
         this.load.audio('hit', 'assets/audio/hit.wav');
         this.load.audio('music', 'assets/audio/music.mp3');
     }
 
     create() {
-        // Audio is decoded before the loader completes, so no decode polling.
+        this.createFlatTextures();
         this.scene.start('GameStart');
+    }
+
+    // Flat sprites drawn in code, at the sizes of the original images so the
+    // gameplay hit tests are unchanged.
+    createFlatTextures() {
+        const painter = this.make.graphics({ x: 0, y: 0 }, false);
+        const paintCapsule = (key, width, height, color) => {
+            painter.clear();
+            painter.fillStyle(color, 1);
+            painter.fillRoundedRect(0, 0, width, height, height / 2);
+            painter.generateTexture(key, width, height);
+        };
+
+        paintCapsule('shield', 64, 16, THEME.colors.accent);
+        paintCapsule('redBullet', 48, 10, THEME.colors.hostile);
+        paintCapsule('blueBullet', 48, 10, THEME.colors.accent);
+
+        painter.clear();
+        painter.fillStyle(THEME.colors.hostile, 1);
+        painter.fillRoundedRect(0, 0, 12, 12, 3);
+        painter.generateTexture('enemy', 12, 12);
+
+        painter.destroy();
     }
 }

@@ -65,6 +65,7 @@ function makeText(x, y, content) {
     const text = { x, y, content };
     text.setText = (newContent) => { text.content = String(newContent); return text; };
     text.setOrigin = () => text;
+    text.setScale = () => text;
     return text;
 }
 
@@ -78,8 +79,12 @@ global.Phaser = {
     }
 };
 
-const playSource = fileSystem.readFileSync(path.join(__dirname, '..', 'js', 'play.js'), 'utf8');
-const PlayScene = new Function(playSource + '\nreturn Play;')();
+// The browser scripts share one global scope; load them together, in page order.
+global.window = { devicePixelRatio: 1, matchMedia: () => ({ matches: false }) };
+const gameSources = ['theme.js', 'best-score.js', 'play.js']
+    .map((fileName) => fileSystem.readFileSync(path.join(__dirname, '..', 'js', fileName), 'utf8'))
+    .join('\n');
+const PlayScene = new Function(gameSources + '\nreturn Play;')();
 
 function makePlayScene() {
     const playScene = new PlayScene();
@@ -100,7 +105,9 @@ function makePlayScene() {
             });
         }
     };
-    const graphics = { fillStyle: () => graphics, fillCircle: () => graphics };
+    const graphics = {};
+    ['clear', 'fillStyle', 'fillCircle', 'lineStyle', 'strokeCircle', 'beginPath', 'arc', 'strokePath']
+        .forEach((methodName) => { graphics[methodName] = () => graphics; });
     playScene.add = {
         text: (x, y, content) => makeText(x, y, content),
         graphics: () => graphics,
@@ -110,6 +117,8 @@ function makePlayScene() {
         }
     };
     playScene.sound = { add: () => ({ play() {} }) };
+    playScene.cameras = { main: { fadeIn() {} } };
+    playScene.tweens = { add() {}, killTweensOf() {} };
     playScene.physics = {
         add: { group: () => makeGroup(), collider() {} },
         moveTo(gameObject, targetX, targetY, speed) {
@@ -161,20 +170,21 @@ const frameMs = 1000 / 60;
 // ---- GR-001: loss condition
 {
     const playScene = makePlayScene();
-    check('GR-001 starts with 10 lives', playScene.lives === 10 && playScene.livesText.content === '10 / 10');
+    check('GR-001 starts with 10 lives', playScene.lives === 10 && playScene.livesText.content === '10 / 10 LIVES');
     const bulletOutsideCircle = playScene.redBullets.create(400 + 100, 300, 'redBullet');
     playScene.checkMissedBullets();
     check('GR-001 bullet outside circle does not cost life', playScene.lives === 10 && !bulletOutsideCircle.isDestroyed);
     const bulletInsideCircle = playScene.redBullets.create(400 + 30, 300, 'redBullet'); // inside the 40px radius
     playScene.checkMissedBullets();
     check('GR-001 bullet inside circle costs a life', playScene.lives === 9 && bulletInsideCircle.isDestroyed);
-    check('GR-001 HUD lives text updates', playScene.livesText.content === '9 / 10', playScene.livesText.content);
+    check('GR-001 HUD lives text updates', playScene.livesText.content === '9 / 10 LIVES', playScene.livesText.content);
     for (let missIndex = 0; missIndex < 9; missIndex++) {
         playScene.redBullets.create(400, 300, 'redBullet');
     }
     playScene.checkMissedBullets();
     const gameOverStarts = playScene.scene.starts.filter((start) => start.sceneKey === 'GameOver');
     check('GR-001 game ends once at 0 lives', playScene.lives === 0 && gameOverStarts.length === 1, gameOverStarts.length);
+    check('Game Over is told the round ended on lives', gameOverStarts[0].data.reason === 'lives', gameOverStarts[0].data);
 }
 
 // ---- GR-004: bullets aimed at center coordinates
@@ -222,6 +232,12 @@ const frameMs = 1000 / 60;
     check('GR-007 lower score does not overwrite best', storage['360-best'] === '5', storage);
     const gameOverData = secondRound.scene.starts[0].data;
     check('GR-007 GameOver receives score and best', gameOverData.score === 3 && gameOverData.bestScore === 5, gameOverData);
+    check('a lower score is not a new best', gameOverData.isNewBest === false, gameOverData);
+    const thirdRound = makePlayScene();
+    thirdRound.score = 9;
+    thirdRound.endGame('time');
+    const thirdData = thirdRound.scene.starts[0].data;
+    check('a higher score is a new best, ended on time', thirdData.isNewBest === true && thirdData.reason === 'time', thirdData);
 }
 
 // ---- Regression: enemies keep spawning after a kill

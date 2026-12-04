@@ -10,7 +10,9 @@ const ENEMY_SCALE = 3.5;
 // Radians per 60 Hz frame (the Phaser 2 timing); scaled by elapsed time.
 const SHIELD_SPEED_PER_FRAME = 0.20;
 const FRAME_MS_AT_60_HZ = 1000 / 60;
-const BEST_SCORE_KEY = '360-best';
+const TIMER_RING_RADIUS = CIRCLE_RADIUS + 14;
+const LIFE_PIP_RADIUS = 6;
+const LIFE_PIP_GAP = 8;
 
 class Play extends Phaser.Scene {
     constructor() {
@@ -28,18 +30,25 @@ class Play extends Phaser.Scene {
         this.nextSpawnAt = this.time.now;
         this.hasEnded = false;
 
-        this.roundTimer = this.time.delayedCall(ROUND_DURATION_MS, this.endGame, [], this);
+        this.roundTimer = this.time.delayedCall(ROUND_DURATION_MS, this.endGame, ['time'], this);
 
-        const hudStyle = { fontFamily: 'roboto_slabregular', fontSize: '32px', color: '#fff' };
-        this.timerText = this.add.text(16, 16, '01:00', hudStyle);
-        this.livesText = this.add.text(this.scale.width - 16, 16, '', hudStyle).setOrigin(1, 0);
+        fadeSceneIn(this);
+        const edge = THEME.spacing.large;
+
+        this.timerText = themeText(this, edge, edge, '01:00', 'heading').setOrigin(0, 0);
+        themeText(this, edge, edge + 40, 'TIME', 'caption', THEME.text.muted).setOrigin(0, 0);
+
+        this.livesPips = this.add.graphics();
+        this.livesText = themeText(this, this.scale.width - edge, edge + 40, '', 'caption', THEME.text.muted).setOrigin(1, 0);
         this.updateLivesText();
 
+        // Countdown ring around the core: drains as the round runs out.
+        this.timerRing = this.add.graphics();
         this.add.graphics({ x: this.centerX, y: this.centerY })
-            .fillStyle(0xbbada0, 1.0)
+            .fillStyle(THEME.colors.core, 1)
             .fillCircle(0, 0, CIRCLE_RADIUS);
 
-        this.scoreText = this.add.text(this.centerX, this.centerY, '0', hudStyle).setOrigin(0.5);
+        this.scoreText = themeText(this, this.centerX, this.centerY, '0', 'heading', THEME.text.onCore).setOrigin(0.5);
 
         this.hitSound = this.sound.add('hit', { volume: 0.3 });
 
@@ -75,8 +84,48 @@ class Play extends Phaser.Scene {
         }
     }
 
+    // Lives as pips (filled = left, outlined = lost) plus a text label, so
+    // the count never depends on colour alone.
     updateLivesText() {
-        this.livesText.setText(this.lives + ' / ' + MAX_LIVES);
+        const edge = THEME.spacing.large;
+        const pipStep = LIFE_PIP_RADIUS * 2 + LIFE_PIP_GAP;
+        const firstPipX = this.scale.width - edge - LIFE_PIP_RADIUS - (MAX_LIVES - 1) * pipStep;
+        const pipY = edge + 16;
+
+        this.livesPips.clear();
+        for (let lifeIndex = 0; lifeIndex < MAX_LIVES; lifeIndex++) {
+            const pipX = firstPipX + lifeIndex * pipStep;
+            if (lifeIndex < this.lives) {
+                this.livesPips.fillStyle(THEME.colors.core, 1);
+                this.livesPips.fillCircle(pipX, pipY, LIFE_PIP_RADIUS);
+            } else {
+                this.livesPips.lineStyle(2, THEME.colors.track, 1);
+                this.livesPips.strokeCircle(pipX, pipY, LIFE_PIP_RADIUS - 1);
+            }
+        }
+        this.livesText.setText(this.lives + ' / ' + MAX_LIVES + ' LIVES');
+    }
+
+    drawTimerRing(remainingFraction) {
+        const startAngle = -Math.PI / 2;
+        this.timerRing.clear();
+        this.timerRing.lineStyle(4, THEME.colors.track, 1);
+        this.timerRing.strokeCircle(this.centerX, this.centerY, TIMER_RING_RADIUS);
+        if (remainingFraction > 0) {
+            this.timerRing.lineStyle(4, THEME.colors.core, 1);
+            this.timerRing.beginPath();
+            this.timerRing.arc(this.centerX, this.centerY, TIMER_RING_RADIUS,
+                startAngle, startAngle + remainingFraction * Math.PI * 2);
+            this.timerRing.strokePath();
+        }
+    }
+
+    popScore() {
+        this.scoreText.setText(String(this.score));
+        if (prefersReducedMotion()) return;
+        this.tweens.killTweensOf(this.scoreText);
+        this.scoreText.setScale(1.15);
+        this.tweens.add({ targets: this.scoreText, scale: 1, duration: THEME.motion.fastMs, ease: 'Cubic.easeOut' });
     }
 
     // A red bullet that reaches the defended circle costs one life.
@@ -91,7 +140,7 @@ class Play extends Phaser.Scene {
                 this.lives--;
                 this.updateLivesText();
                 if (this.lives <= 0) {
-                    this.endGame();
+                    this.endGame('lives');
                 }
             }
         });
@@ -99,7 +148,7 @@ class Play extends Phaser.Scene {
 
     destroyEnemy(blueBullet, enemy) {
         this.score++;
-        this.scoreText.setText(String(this.score));
+        this.popScore();
         blueBullet.destroy();
         enemy.destroy();
     }
@@ -197,7 +246,9 @@ class Play extends Phaser.Scene {
     }
 
     updateTimer() {
-        const totalSeconds = Math.ceil(this.roundTimer.getRemaining() / 1000);
+        const remainingMs = this.roundTimer.getRemaining();
+        this.drawTimerRing(remainingMs / ROUND_DURATION_MS);
+        const totalSeconds = Math.ceil(remainingMs / 1000);
         const minutes = String(Math.floor(totalSeconds / 60)).padStart(2, '0');
         const seconds = String(totalSeconds % 60).padStart(2, '0');
         this.timerText.setText(minutes + ':' + seconds);
@@ -233,15 +284,18 @@ class Play extends Phaser.Scene {
         };
     }
 
-    endGame() {
+    // reason: 'time' when the round timer runs out, 'lives' when lives do.
+    endGame(reason) {
         if (this.hasEnded) return;
         this.hasEnded = true;
 
-        let bestScore = parseInt(localStorage.getItem(BEST_SCORE_KEY) || '0', 10) || 0;
-        if (this.score > bestScore) {
-            bestScore = this.score;
-            localStorage.setItem(BEST_SCORE_KEY, String(bestScore));
-        }
-        this.scene.start('GameOver', { score: this.score, bestScore });
+        const previousBest = readBestScore();
+        const bestScore = saveBestScore(this.score);
+        this.scene.start('GameOver', {
+            score: this.score,
+            bestScore,
+            isNewBest: this.score > previousBest,
+            reason: reason === 'lives' ? 'lives' : 'time'
+        });
     }
 }

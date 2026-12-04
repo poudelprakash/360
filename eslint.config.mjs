@@ -11,11 +11,24 @@ export default [
         files: ['js/**/*.js'],
         languageOptions: {
             sourceType: 'script',
-            globals: { ...globals.browser, Phaser: 'readonly' }
+            globals: {
+                ...globals.browser,
+                Phaser: 'readonly',
+                // Shared between script files (see index.html for load order).
+                THEME: 'readonly',
+                themeText: 'readonly',
+                createButton: 'readonly',
+                fadeSceneIn: 'readonly',
+                prefersReducedMotion: 'readonly',
+                readBestScore: 'readonly',
+                saveBestScore: 'readonly'
+            }
         },
         rules: {
             'id-length': readableNames,
-            'no-unused-vars': ['error', { vars: 'local', args: 'none' }]
+            'no-unused-vars': ['error', { vars: 'local', args: 'none' }],
+            // The files that define the shared globals above declare them.
+            'no-redeclare': ['error', { builtinGlobals: false }]
         }
     },
     {
